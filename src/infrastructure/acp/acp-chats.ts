@@ -7,32 +7,9 @@ import type {
 } from "../../domain/chat.js";
 import { AcpSession, type AcpCommand, type AcpHandlers } from "./acp-session.js";
 
-/** Agents Kairo can chat with over ACP, and how to start each one's ACP adapter. */
-export function acpCommand(
-  agentId: string,
-  path?: string,
-  installed?: string,
-): AcpCommand | undefined {
-  const env: NodeJS.ProcessEnv = path ? { PATH: path } : {};
-  if (agentId !== "claude") return undefined;
-  // Tests and the verify harness point this at the fixture agent instead of a real adapter.
-  const override = process.env.KAIRO_ACP_AGENT;
-  if (override) {
-    const [command, ...args] = JSON.parse(override) as string[];
-    if (command) return { command, args, env };
-  }
-  // Pinned so a new adapter release cannot change behaviour under us.
-  const args = ["-y", "@agentclientprotocol/claude-agent-acp@0.107.0"];
-  // The adapter bundles its own ~330 MB Claude binary. With Claude already installed, run that
-  // one instead and skip downloading the bundled copy.
-  if (installed)
-    return {
-      command: "npx",
-      args,
-      env: { ...env, CLAUDE_CODE_EXECUTABLE: installed, npm_config_omit: "optional" },
-    };
-  return { command: "npx", args, env };
-}
+import { localCommands as profileCommands, type LocalCommand } from "./acp-profiles.js";
+
+export { acpCommand } from "./acp-profiles.js";
 
 type Draft = Omit<ChatEvent, "id" | "createdAt">;
 type Entry = {
@@ -67,6 +44,8 @@ export class AcpChats {
       changed(chatId: string): void;
       command(agentId: string): AcpCommand | undefined;
       start?: typeof AcpSession.start;
+      /** Commands Kairo adds for an agent; defaults to each agent's profile. */
+      localCommands?(agentId: string): LocalCommand[];
       /** What was saved about this chat's agent: its session id and the settings the user chose. */
       loadState?(chatId: string): {
         agentId?: string;
@@ -120,13 +99,71 @@ export class AcpChats {
     return entry?.session?.config ?? entry?.config;
   }
 
-  /** The slash commands the agent offers; the ones it offered last time until it has started. */
+  /**
+   * The slash commands for the chat: Kairo's own for this agent first, then the ones the agent
+   * offers (the ones it offered last time until it has started).
+   */
   commands(chatId: string): ChatCommand[] | undefined {
     const entry = this.entries.get(chatId);
-    if (entry?.commands) return entry.commands;
-    return entry?.agentId && entry.directory
-      ? this.deps.cachedCommands?.(chatId, entry.agentId, entry.directory)
-      : undefined;
+    const offered = this.offered(chatId);
+    // If the agent starts offering a command of the same name, its own version wins.
+    const own = entry?.agentId
+      ? this.local(entry.agentId)
+          .filter((command) => !offered?.some((item) => item.name === command.name))
+          .map(({ name, description }) => ({ name, description }))
+      : [];
+    return own.length || offered ? [...own, ...(offered ?? [])] : undefined;
+  }
+
+  /** What the agent itself offers: its live list, or the one saved from last time. */
+  private offered(chatId: string): ChatCommand[] | undefined {
+    const entry = this.entries.get(chatId);
+    return (
+      entry?.commands ??
+      (entry?.agentId && entry.directory
+        ? this.deps.cachedCommands?.(chatId, entry.agentId, entry.directory)
+        : undefined)
+    );
+  }
+
+  private local(agentId: string): LocalCommand[] {
+    return (this.deps.localCommands ?? profileCommands)(agentId);
+  }
+
+  /**
+   * Runs a message that is one of Kairo's own commands for this agent (for example /plan) by
+   * changing the agent's setting. Returns false for anything else, which goes to the agent.
+   */
+  async runLocal(
+    chatId: string,
+    directory: string,
+    agentId: string,
+    text: string,
+  ): Promise<boolean> {
+    const name = /^\/([^\s/]+)\s*$/.exec(text.trim())?.[1];
+    const command = name ? this.local(agentId).find((item) => item.name === name) : undefined;
+    if (!command) return false;
+    // The agent's own command of the same name wins.
+    if (this.offered(chatId)?.some((item) => item.name === command.name)) return false;
+    const entry = this.entry(chatId);
+    if (entry.live.busy) throw new Error("Wait for the agent to finish replying first.");
+    const agentCommand = this.deps.command(agentId);
+    if (!agentCommand) return false;
+    if (entry.agentId && entry.agentId !== agentId) this.reset(entry);
+    entry.agentId = agentId;
+    entry.directory = directory;
+    const session = await this.ensure(chatId, entry, agentCommand, directory, agentId);
+    const option = session.config.find((item) => item.id === command.configId);
+    if (!option?.values.some((item) => item.value === command.value)) {
+      this.deps.append(chatId, [
+        { kind: "notice", text: `${command.label} is not available here.`, agentId },
+      ]);
+    } else {
+      await this.setConfig(chatId, command.configId, command.value);
+      this.deps.append(chatId, [{ kind: "switch", text: command.label, agentId }]);
+    }
+    this.changed(chatId, true);
+    return true;
   }
 
   /** Starts the agent ahead of the first message, so its settings can be shown and changed. */

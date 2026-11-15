@@ -267,6 +267,104 @@ test("a chat whose session is gone says so and starts fresh", async () => {
   }
 });
 
+function withLocalCommands() {
+  const saved: { kind: string; text: string }[] = [];
+  const chats = new AcpChats({
+    append: (_id, events, agentId) => {
+      saved.push(...events.map((event) => ({ kind: event.kind, text: event.text })));
+      return { agentId, events: [] };
+    },
+    changed: () => {},
+    command: (agentId) => (agentId === "fixture" ? fixture : undefined),
+    localCommands: (agentId) =>
+      agentId === "fixture"
+        ? [
+            {
+              name: "plan",
+              description: "Switch to Plan mode",
+              configId: "mode",
+              value: "plan",
+              label: "Plan mode",
+            },
+            {
+              name: "odd",
+              description: "A mode that is not there",
+              configId: "mode",
+              value: "missing",
+              label: "Odd mode",
+            },
+            // The fixture agent offers /compact itself, so its own version must win.
+            {
+              name: "compact",
+              description: "Kairo's copy",
+              configId: "mode",
+              value: "plan",
+              label: "Compact",
+            },
+          ]
+        : [],
+  });
+  return { chats, saved };
+}
+
+test("Kairo's own commands come first, and the agent's own command of the same name wins", async () => {
+  const { chats } = withLocalCommands();
+  try {
+    chats.prepare("c1", tmpdir(), "fixture");
+    while (!chats.config("c1") || !chats.commands("c1")?.some((c) => c.name === "review"))
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(
+      chats.commands("c1")?.map((command) => command.name),
+      ["plan", "odd", "compact", "review"],
+    );
+    assert.equal(
+      chats.commands("c1")?.find((c) => c.name === "compact")?.description,
+      "Summarise the conversation so far",
+    );
+  } finally {
+    chats.close();
+  }
+});
+
+test("a Kairo command changes the agent's setting and is not sent to the agent", async () => {
+  const { chats, saved } = withLocalCommands();
+  try {
+    assert.equal(await chats.runLocal("c1", tmpdir(), "fixture", "/plan"), true);
+    assert.equal(chats.config("c1")?.find((option) => option.id === "mode")?.current, "plan");
+    assert.deepEqual(saved, [{ kind: "switch", text: "Plan mode" }]);
+    assert.equal(chats.live("c1"), undefined);
+  } finally {
+    chats.close();
+  }
+});
+
+test("a Kairo command the agent cannot honour says so, and other text goes to the agent", async () => {
+  const { chats, saved } = withLocalCommands();
+  try {
+    assert.equal(await chats.runLocal("c1", tmpdir(), "fixture", "/odd"), true);
+    assert.deepEqual(saved, [{ kind: "notice", text: "Odd mode is not available here." }]);
+    assert.equal(await chats.runLocal("c1", tmpdir(), "fixture", "hello"), false);
+    assert.equal(await chats.runLocal("c1", tmpdir(), "fixture", "/review main"), false);
+    assert.equal(await chats.runLocal("c1", tmpdir(), "fixture", "/unknown"), false);
+    // The agent's own /compact is used, not Kairo's copy (once the agent has listed its commands).
+    while (!chats.commands("c1")?.some((command) => command.name === "review"))
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(await chats.runLocal("c1", tmpdir(), "fixture", "/compact"), false);
+  } finally {
+    chats.close();
+  }
+});
+
+test("an agent with no profile has no Kairo commands", () => {
+  const { chats } = withLocalCommands();
+  try {
+    chats.prepare("c9", tmpdir(), "codex");
+    assert.equal(chats.commands("c9"), undefined);
+  } finally {
+    chats.close();
+  }
+});
+
 test("an agent without an ACP adapter is not supported", async () => {
   const { chats } = harness();
   assert.equal(chats.supports("codex"), false);

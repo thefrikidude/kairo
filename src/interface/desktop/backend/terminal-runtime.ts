@@ -823,6 +823,8 @@ export async function createTerminalDesktopRuntime(
         }
         agentPath ??= await agents.path?.();
         claudePath ??= await agents.locate?.("claude");
+        // Kairo's own commands for this agent (such as /plan) change a setting, not the agent's input.
+        if (await chats.runLocal(target.id, target.directory, agentId, body.text)) return;
         await chats.send(target.id, target.directory, agentId, body.text);
         return;
       }
