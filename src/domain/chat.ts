@@ -1,3 +1,5 @@
+import type { ChatTask } from "./delegation.js";
+
 /**
  * What a chat message is. Only `user`, `notice` and `switch` exist today; `agent`, `tool_call` and
  * `permission` are reserved for agents that speak ACP, so those can be stored without a migration.
@@ -18,6 +20,8 @@ export type ChatLive = {
   starting?: boolean;
   text: string;
   permission?: { id: string; title: string; options: { id: string; name: string; kind: string }[] };
+  /** A question the agent put to the user through its `ask_user` tool; the next message answers it. */
+  question?: { id: string; text: string; options?: string[] };
 };
 /** A slash command the agent offers, such as /compact. Sending "/name" as a message runs it. */
 export type ChatCommand = { name: string; description: string; hint?: string };
@@ -42,4 +46,6 @@ export type ChatThread = {
   config?: ChatConfigOption[];
   /** Slash commands the agent offers. Not stored. */
   commands?: ChatCommand[];
+  /** Tasks this chat handed to child chats. */
+  tasks?: ChatTask[];
 };

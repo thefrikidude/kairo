@@ -5,13 +5,18 @@ import type {
   ChatLive,
   ChatThread,
 } from "../../domain/chat.js";
-import { AcpSession, type AcpCommand, type AcpHandlers } from "./acp-session.js";
+import { randomUUID } from "node:crypto";
+import { AcpSession, type AcpCommand, type AcpHandlers, type AcpMcpServer } from "./acp-session.js";
 
 import { localCommands as profileCommands, type LocalCommand } from "./acp-profiles.js";
 
 export { acpCommand } from "./acp-profiles.js";
 
 type Draft = Omit<ChatEvent, "id" | "createdAt">;
+
+/** How a message to the agent ended; reported to `finished` so an orchestrator can follow it. */
+export type TurnOutcome = { status: "completed" | "failed" | "cancelled"; error?: string };
+
 type Entry = {
   session?: AcpSession;
   starting?: Promise<AcpSession>;
@@ -28,6 +33,8 @@ type Entry = {
   live: ChatLive;
   /** Stop was pressed before the agent was ready to receive the message. */
   stopped?: boolean;
+  /** A question the agent asked the user, waiting for the answer. */
+  question?: { resolve(answer: string): void; reject(error: Error): void };
 };
 
 /**
@@ -46,6 +53,10 @@ export class AcpChats {
       changed(chatId: string): void;
       command(agentId: string): AcpCommand | undefined;
       start?: typeof AcpSession.start;
+      /** Tool servers each agent session gets; `close` is called when that session ends. */
+      tools?: { open(chatId: string): Promise<AcpMcpServer[]>; close(chatId: string): void };
+      /** A message to the agent has ended, however it ended. */
+      finished?(chatId: string, outcome: TurnOutcome): void;
       /** Commands Kairo adds for an agent; defaults to each agent's profile. */
       localCommands?(agentId: string): LocalCommand[];
       /** What was saved about this chat's agent: its session id and the settings the user chose. */
@@ -80,13 +91,59 @@ export class AcpChats {
     return live?.busy ? live : undefined;
   }
 
+  /** The permission request the agent is waiting on, if any. */
+  pending(chatId: string): ChatLive["permission"] {
+    return this.entries.get(chatId)?.live.permission;
+  }
+
+  /** Puts a question to the user and waits for the answer (the next message they send). */
+  ask(chatId: string, text: string, options?: string[], signal?: AbortSignal): Promise<string> {
+    const entry = this.entry(chatId);
+    if (entry.question) return Promise.reject(new Error("A question is already waiting."));
+    return new Promise<string>((resolve, reject) => {
+      const done = () => {
+        entry.question = undefined;
+        entry.live = { ...entry.live, question: undefined };
+        signal?.removeEventListener("abort", onAbort);
+        this.changed(chatId, true);
+      };
+      const onAbort = () => {
+        done();
+        reject(new Error("The question was withdrawn."));
+      };
+      entry.question = {
+        resolve: (answer) => {
+          done();
+          resolve(answer);
+        },
+        reject: (error) => {
+          done();
+          reject(error);
+        },
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      entry.live = { ...entry.live, question: { id: randomUUID(), text, options } };
+      this.changed(chatId, true);
+    });
+  }
+
+  /** True when the agent is waiting for an answer to a question. */
+  asking(chatId: string): boolean {
+    return !!this.entries.get(chatId)?.question;
+  }
+
+  /** Answers the pending question. */
+  answerQuestion(chatId: string, answer: string): void {
+    this.entries.get(chatId)?.question?.resolve(answer);
+  }
+
   /** Saves the user's message and starts the agent's reply in the background. */
   async send(chatId: string, directory: string, agentId: string, text: string): Promise<void> {
     const command = this.deps.command(agentId);
     if (!command) throw new Error("This agent cannot chat in Kairo yet.");
     const entry = this.entry(chatId);
     if (entry.live.busy) throw new Error("The agent is still replying. Stop it or wait.");
-    if (entry.agentId && entry.agentId !== agentId) this.reset(entry);
+    if (entry.agentId && entry.agentId !== agentId) this.reset(entry, chatId);
     entry.agentId = agentId;
     entry.live = { busy: true, starting: !entry.session, text: "" };
     entry.stopped = false;
@@ -151,7 +208,7 @@ export class AcpChats {
     if (entry.live.busy) throw new Error("Wait for the agent to finish replying first.");
     const agentCommand = this.deps.command(agentId);
     if (!agentCommand) return false;
-    if (entry.agentId && entry.agentId !== agentId) this.reset(entry);
+    if (entry.agentId && entry.agentId !== agentId) this.reset(entry, chatId);
     entry.agentId = agentId;
     entry.directory = directory;
     const session = await this.ensure(chatId, entry, agentCommand, directory, agentId);
@@ -174,7 +231,7 @@ export class AcpChats {
     if (!command) return;
     const entry = this.entry(chatId);
     if (entry.live.busy || entry.session || entry.starting) return;
-    if (entry.agentId && entry.agentId !== agentId) this.reset(entry);
+    if (entry.agentId && entry.agentId !== agentId) this.reset(entry, chatId);
     entry.agentId = agentId;
     entry.directory = directory;
     // What the agent offered last time can be shown while it starts.
@@ -214,13 +271,14 @@ export class AcpChats {
   async cancel(chatId: string): Promise<void> {
     const entry = this.entries.get(chatId);
     if (!entry?.live.busy) return;
+    entry.question?.reject(new Error("The user stopped the agent."));
     if (entry.session) await entry.session.cancel();
     else entry.stopped = true;
   }
 
   closeChat(chatId: string): void {
     const entry = this.entries.get(chatId);
-    if (entry) this.reset(entry);
+    if (entry) this.reset(entry, chatId);
     this.entries.delete(chatId);
   }
 
@@ -236,7 +294,9 @@ export class AcpChats {
     return entry;
   }
 
-  private reset(entry: Entry): void {
+  private reset(entry: Entry, chatId?: string): void {
+    entry.question?.reject(new Error("The chat was closed."));
+    if (chatId) this.deps.tools?.close(chatId);
     entry.session?.close();
     entry.session = undefined;
     entry.starting = undefined;
@@ -261,7 +321,13 @@ export class AcpChats {
         directory,
         this.handlers(chatId, entry, agentId),
         earlier,
+        await this.deps.tools?.open(chatId),
       );
+      // The chat was closed or its agent replaced while this one was starting; nobody will use it.
+      if (this.closed || this.entries.get(chatId) !== entry || entry.starting === undefined) {
+        session.close();
+        throw new Error("The chat was closed.");
+      }
       // The saved id is kept until this conversation has a message in it: an agent cannot resume a
       // conversation that was never started, so saving an empty one would lose the real one.
       entry.lostContext =
@@ -321,6 +387,7 @@ export class AcpChats {
     agentId: string,
     text: string,
   ): Promise<void> {
+    let outcome: TurnOutcome = { status: "completed" };
     try {
       const session = await this.ensure(chatId, entry, command, directory, agentId);
       entry.live = { ...entry.live, starting: false };
@@ -335,9 +402,11 @@ export class AcpChats {
         ]);
         entry.lostContext = undefined;
       }
-      if (!entry.stopped) {
+      if (entry.stopped) outcome = { status: "cancelled" };
+      else {
         try {
-          await session.prompt(text);
+          const reason = await session.prompt(text);
+          if (reason === "cancelled") outcome = { status: "cancelled" };
         } finally {
           // Now the conversation exists, so this is the one to resume next time.
           this.deps.saveSession?.(chatId, agentId, session.sessionId);
@@ -345,14 +414,21 @@ export class AcpChats {
       }
     } catch (error) {
       // The agent process may be dead or confused; the next message starts a fresh one.
-      this.reset(entry);
+      this.reset(entry, chatId);
+      outcome = {
+        status: entry.stopped ? "cancelled" : "failed",
+        error: error instanceof Error ? error.message : String(error),
+      };
       if (!this.closed)
         this.deps.append(chatId, [
           { kind: "notice", text: error instanceof Error ? error.message : String(error), agentId },
         ]);
     } finally {
       entry.live = { busy: false, text: "" };
-      if (!this.closed) this.changed(chatId, true);
+      if (!this.closed) {
+        this.changed(chatId, true);
+        this.deps.finished?.(chatId, outcome);
+      }
     }
   }
 

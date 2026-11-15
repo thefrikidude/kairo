@@ -27,6 +27,8 @@
   --color-accent: var(--hover);
   --color-accent-foreground: var(--text);
   --color-destructive: var(--negative);
+  --color-positive: var(--positive);
+  --color-warning: var(--warning);
   --color-border: var(--line);
   --color-input: var(--line);
   --color-ring: var(--focus);

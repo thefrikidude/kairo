@@ -254,3 +254,64 @@ test("agent commands are remembered per folder with an agent-wide fallback", asy
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("tasks and parent links are added to a version 4 database, and survive a restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-task-migrate-"));
+  const path = join(root, "state.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  const make = (directory: string, parentChatId?: string) =>
+    store.registerWorkspace({
+      repositoryPath: root,
+      directory,
+      kind: "folder",
+      managed: false,
+      chat: true,
+      parentChatId,
+    });
+  const parent = make(join(root, "parent"));
+  store.appendChat(parent.id, [{ kind: "user", text: "keep me" }], "claude");
+  store.close();
+  // Put the database back to how version 4 left it.
+  const legacy = new Database(path);
+  legacy.exec(
+    `DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
+  );
+  legacy.pragma("user_version = 4");
+  legacy.close();
+  store = await SqliteTerminalSessionStore.open(path);
+  try {
+    assert.equal(store.chatThread(parent.id).events[0]?.text, "keep me");
+    const child = make(join(root, "child"), parent.id);
+    const task = store.createTask({
+      id: "t1",
+      parentChatId: parent.id,
+      childChatId: child.id,
+      title: "Do it",
+      status: "queued",
+      requestId: "r1",
+      workDirectory: root,
+    });
+    assert.throws(
+      () => store.createTask({ ...task, id: "t2", childChatId: "other" }),
+      /UNIQUE/,
+      "one request id makes one task per parent",
+    );
+    store.updateTask("t1", { status: "completed", summary: "Done", finishedAt: 5 });
+    store.close();
+    // Opening again must not repeat the migration or lose anything.
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.equal(store.workspace(child.id)?.parentChatId, parent.id);
+    assert.deepEqual(
+      [store.task("t1")?.status, store.task("t1")?.summary, store.taskByChild(child.id)?.id],
+      ["completed", "Done", "t1"],
+    );
+    assert.equal(store.taskByRequest(parent.id, "r1")?.id, "t1");
+    // Deleting the parent removes its tasks and leaves the child as an ordinary chat.
+    store.deleteChat(parent.id);
+    assert.equal(store.task("t1"), undefined);
+    assert.equal(store.workspace(child.id)?.parentChatId, undefined);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

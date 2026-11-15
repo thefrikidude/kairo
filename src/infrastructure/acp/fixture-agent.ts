@@ -1,7 +1,7 @@
 /**
  * A tiny ACP agent for tests and the verify harness, so no real agent or provider is needed.
  * It echoes each prompt back. A prompt starting with "ask" requests permission first, and one
- * starting with "fail" returns an error. It offers a "model" setting; "which model" reports it, and "resumed" says whether the session was resumed.
+ * starting with "fail" returns an error, and one starting with "slow" takes about a second unless stopped; "tools?" lists the tool servers it was given, and "call <tool> <json>" calls one. It offers a "model" setting; "which model" reports it, and "resumed" says whether the session was resumed.
  */
 import { Readable, Writable } from "node:stream";
 import {
@@ -13,6 +13,10 @@ import {
 } from "@agentclientprotocol/sdk";
 
 let counter = 0;
+// The tool servers the client offered, so a test can see what the agent was given.
+let toolServers: string[] = [];
+let toolServer: { url: string; headers: { name: string; value: string }[] } | undefined;
+const cancelled = new Set<string>();
 const resumedIds = new Set<string>();
 const current: Record<string, string> = { model: "fast", mode: "default" };
 const configOptions = () => [
@@ -43,9 +47,12 @@ const configOptions = () => [
 agent({ name: "kairo-fixture-agent" })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: PROTOCOL_VERSION,
-    agentCapabilities: { sessionCapabilities: { resume: {} } },
+    agentCapabilities: { sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true } },
   }))
-  .onRequest(methods.agent.session.new, async ({ client }) => {
+  .onRequest(methods.agent.session.new, async ({ client, params }) => {
+    toolServers = params.mcpServers.map((server) => server.name);
+    const first = params.mcpServers[0];
+    toolServer = first && "url" in first ? first : undefined;
     const sessionId = `fixture-${++counter}`;
     // Sent just after the session exists, as real agents do.
     setTimeout(() => {
@@ -72,6 +79,9 @@ agent({ name: "kairo-fixture-agent" })
     if (typeof params.value === "string" && params.configId in current)
       current[params.configId] = params.value;
     return { configOptions: configOptions() };
+  })
+  .onNotification(methods.agent.session.cancel, ({ params }) => {
+    cancelled.add(params.sessionId);
   })
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("");
@@ -104,6 +114,42 @@ agent({ name: "kairo-fixture-agent" })
       const allowed =
         response.outcome.outcome === "selected" && response.outcome.optionId === "allow";
       await say(allowed ? "Done." : "Understood, I did not write it.");
+      return { stopReason: "end_turn" };
+    }
+    if (text.startsWith("slow")) {
+      // About a second of work that Stop interrupts, for tests of waiting and cancelling.
+      for (let tick = 0; tick < 50 && !cancelled.has(params.sessionId); tick++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      if (cancelled.delete(params.sessionId)) return { stopReason: "cancelled" };
+      await say("Slow done.");
+      return { stopReason: "end_turn" };
+    }
+    if (text.startsWith("call ")) {
+      // "call <tool> <json arguments>": uses the tool server like a real agent would.
+      const [, tool, ...rest] = text.split(" ");
+      if (!toolServer) {
+        await say("No tool server.");
+        return { stopReason: "end_turn" };
+      }
+      const response = await fetch(toolServer.url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...Object.fromEntries(toolServer.headers.map((h) => [h.name, h.value])),
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: tool, arguments: JSON.parse(rest.join(" ") || "{}") },
+        }),
+      });
+      const body = (await response.json()) as { result: { content: { text: string }[] } };
+      await say(body.result.content[0]!.text);
+      return { stopReason: "end_turn" };
+    }
+    if (text.startsWith("tools?")) {
+      await say(`Tools: ${toolServers.join(",") || "none"}`);
       return { stopReason: "end_turn" };
     }
     if (text.startsWith("resumed")) {

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import type { TaskWorkspace } from "../../domain/task-workspace.js";
 import type { ChatCommand, ChatEvent, ChatThread } from "../../domain/chat.js";
+import type { DelegatedTask, TaskStatus } from "../../domain/delegation.js";
 import type { NativeAgentSession, TerminalSession } from "../../domain/terminal-agent.js";
 import { agentDefinition, normalizeNativeSession } from "../agents/terminal-agent-catalog.js";
 import { databasePath, ensureStateDir } from "../filesystem/platform-paths.js";
@@ -120,6 +121,23 @@ export class SqliteTerminalSessionStore {
           db.pragma("user_version = 4");
         })();
       }
+      if ((db.pragma("user_version", { simple: true }) as number) < 5) {
+        db.transaction(() => {
+          // An orchestrator chat hands work to child chats. `request_id` is unique per parent so a
+          // request that is retried finds the task it already made.
+          db.exec(`ALTER TABLE task_workspaces ADD COLUMN parent_chat_id TEXT;
+            CREATE TABLE delegated_tasks (
+              id TEXT PRIMARY KEY, parent_chat_id TEXT NOT NULL, child_chat_id TEXT NOT NULL,
+              role TEXT, title TEXT NOT NULL, status TEXT NOT NULL, request_id TEXT,
+              work_directory TEXT NOT NULL, summary TEXT, created_at INTEGER NOT NULL,
+              finished_at INTEGER
+            );
+            CREATE UNIQUE INDEX delegated_tasks_request
+              ON delegated_tasks(parent_chat_id, request_id) WHERE request_id IS NOT NULL;
+            CREATE INDEX delegated_tasks_child ON delegated_tasks(child_chat_id);`);
+          db.pragma("user_version = 5");
+        })();
+      }
       db.pragma("foreign_keys=ON");
       return new SqliteTerminalSessionStore(db);
     } catch (error) {
@@ -164,8 +182,8 @@ export class SqliteTerminalSessionStore {
         workspace.createdAt,
       );
     this.db
-      .prepare("UPDATE task_workspaces SET name=?, chat=? WHERE id=?")
-      .run(workspace.name, workspace.chat ? 1 : 0, workspace.id);
+      .prepare("UPDATE task_workspaces SET name=?, chat=?, parent_chat_id=? WHERE id=?")
+      .run(workspace.name, workspace.chat ? 1 : 0, workspace.parentChatId ?? null, workspace.id);
     return workspace;
   }
   /** Canonicalize legacy aliases without changing physical ownership or native session identity. */
@@ -210,6 +228,7 @@ export class SqliteTerminalSessionStore {
       lastTab: row.last_tab == null ? undefined : String(row.last_tab),
       unavailable: Boolean(row.unavailable),
       chat: Boolean(row.chat),
+      parentChatId: row.parent_chat_id == null ? undefined : String(row.parent_chat_id),
       id: String(row.id),
       repositoryPath: String(row.repository_path),
       directory: String(row.directory),
@@ -403,6 +422,84 @@ export class SqliteTerminalSessionStore {
   deleteChat(workspaceId: string): void {
     this.db.prepare("DELETE FROM chat_events WHERE workspace_id=?").run(workspaceId);
     this.db.prepare("DELETE FROM chat_threads WHERE workspace_id=?").run(workspaceId);
+    this.db
+      .prepare("DELETE FROM delegated_tasks WHERE parent_chat_id=? OR child_chat_id=?")
+      .run(workspaceId, workspaceId);
+    // Children of a deleted orchestrator stay as ordinary chats.
+    this.db
+      .prepare("UPDATE task_workspaces SET parent_chat_id=NULL WHERE parent_chat_id=?")
+      .run(workspaceId);
+  }
+  createTask(task: Omit<DelegatedTask, "createdAt">): DelegatedTask {
+    const created = { ...task, createdAt: Date.now() };
+    this.db
+      .prepare(
+        `INSERT INTO delegated_tasks(id, parent_chat_id, child_chat_id, role, title, status, request_id,
+          work_directory, summary, created_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        created.id,
+        created.parentChatId,
+        created.childChatId,
+        created.role ?? null,
+        created.title,
+        created.status,
+        created.requestId ?? null,
+        created.workDirectory,
+        created.summary ?? null,
+        created.createdAt,
+        created.finishedAt ?? null,
+      );
+    return created;
+  }
+  task(id: string): DelegatedTask | undefined {
+    return this.tasks("id=?", id)[0];
+  }
+  /** The task a retried request already made, if any. */
+  taskByRequest(parentChatId: string, requestId: string): DelegatedTask | undefined {
+    return this.tasks("parent_chat_id=? AND request_id=?", parentChatId, requestId)[0];
+  }
+  taskByChild(childChatId: string): DelegatedTask | undefined {
+    return this.tasks("child_chat_id=?", childChatId)[0];
+  }
+  tasksOf(parentChatId: string): DelegatedTask[] {
+    return this.tasks("parent_chat_id=?", parentChatId);
+  }
+  updateTask(
+    id: string,
+    changes: { status?: TaskStatus; summary?: string; finishedAt?: number },
+  ): void {
+    this.db
+      .prepare(
+        "UPDATE delegated_tasks SET status=COALESCE(?, status), summary=COALESCE(?, summary), finished_at=COALESCE(?, finished_at) WHERE id=?",
+      )
+      .run(changes.status ?? null, changes.summary ?? null, changes.finishedAt ?? null, id);
+  }
+  /** After a restart no agent is running, so nothing unfinished can still be going. */
+  interruptTasks(): void {
+    this.db
+      .prepare(
+        "UPDATE delegated_tasks SET status='interrupted', finished_at=? WHERE status IN ('queued','running','waiting')",
+      )
+      .run(Date.now());
+  }
+  private tasks(where: string, ...args: string[]): DelegatedTask[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM delegated_tasks WHERE ${where} ORDER BY created_at, rowid`)
+      .all(...args) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: String(row.id),
+      parentChatId: String(row.parent_chat_id),
+      childChatId: String(row.child_chat_id),
+      role: row.role == null ? undefined : String(row.role),
+      title: String(row.title),
+      status: row.status as TaskStatus,
+      requestId: row.request_id == null ? undefined : String(row.request_id),
+      workDirectory: String(row.work_directory),
+      summary: row.summary == null ? undefined : String(row.summary),
+      createdAt: Number(row.created_at),
+      finishedAt: row.finished_at == null ? undefined : Number(row.finished_at),
+    }));
   }
   preferences(repositoryPath: string): ProjectPreferences {
     const row = this.db

@@ -22,9 +22,20 @@ import type {
   ChatConfigOption,
   ChatEvent,
   ChatLive,
+  ChatTask,
   ChatThread,
 } from "../../shared/api.js";
 import type { StartOptions } from "./new-session.js";
+
+const taskLabel: Record<ChatTask["status"], string> = {
+  queued: "Queued",
+  running: "Working",
+  waiting: "Needs you",
+  completed: "Done",
+  failed: "Failed",
+  cancelled: "Cancelled",
+  interrupted: "Interrupted",
+};
 
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
@@ -35,6 +46,7 @@ type Thread = {
   live?: ChatLive;
   config?: ChatConfigOption[];
   commands?: ChatCommand[];
+  tasks?: ChatTask[];
 };
 
 const toThread = (value: ChatThread): Thread => ({
@@ -42,6 +54,7 @@ const toThread = (value: ChatThread): Thread => ({
   live: value.live,
   config: value.config,
   commands: value.commands,
+  tasks: value.tasks,
   messages: value.events.map((event) => ({ id: event.id, role: event.kind, text: event.text })),
 });
 
@@ -265,14 +278,19 @@ export function HomeScreen({
       onSubmit={submit}
       label="Message"
       placeholder={agent ? `Message ${agent.name}…` : "Install an agent to start chatting"}
-      canSend={!!text.trim() && !starting && !thread.live?.busy}
+      // While the agent waits on a question, the next message is the answer.
+      canSend={!!text.trim() && !starting && (!thread.live?.busy || !!thread.live?.question)}
       menu={{
         label: "Commands",
         items: commandItems,
         onPick: (id) => setText(`/${id} `),
         onDismiss: () => setMenuClosed(true),
       }}
-      onStop={chatId && thread.live?.busy ? () => void window.kairo.cancelChat(chatId) : undefined}
+      onStop={
+        chatId && thread.live?.busy && !thread.live.question
+          ? () => void window.kairo.cancelChat(chatId)
+          : undefined
+      }
       leading={
         location && (
           <DropdownMenu>
@@ -387,6 +405,71 @@ export function HomeScreen({
               {message.text}
             </p>
           ))}
+          {thread.tasks && thread.tasks.length > 0 && (
+            <div className="flex flex-col gap-2" role="list" aria-label="Tasks">
+              {thread.tasks.map((task) => (
+                <div
+                  key={task.id}
+                  role="listitem"
+                  className="flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-3"
+                >
+                  <div className="flex items-baseline gap-2">
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                      {task.title}
+                    </span>
+                    <span
+                      className={cn(
+                        "shrink-0 text-xs text-muted-foreground",
+                        task.status === "waiting" && "text-warning",
+                        task.status === "completed" && "text-positive",
+                        task.status === "failed" && "text-destructive",
+                      )}
+                    >
+                      {taskLabel[task.status]}
+                    </span>
+                    {onOpenRecent && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 px-2 text-xs"
+                        onClick={() => onOpenRecent(task.childChatId)}
+                      >
+                        Open
+                      </Button>
+                    )}
+                  </div>
+                  {task.summary && (
+                    <p className="m-0 line-clamp-3 text-sm whitespace-pre-wrap text-muted-foreground">
+                      {task.summary}
+                    </p>
+                  )}
+                  {task.pending && (
+                    <div className="flex flex-col gap-2" role="group" aria-label="Approval needed">
+                      <span className="text-sm">{task.pending.title}</span>
+                      <div className="flex flex-wrap gap-2">
+                        {task.pending.options.map((option) => (
+                          <Button
+                            key={option.id}
+                            size="sm"
+                            variant={option.kind.startsWith("allow") ? "default" : "outline"}
+                            onClick={() =>
+                              void window.kairo.answerChat(
+                                task.childChatId,
+                                task.pending!.id,
+                                option.id,
+                              )
+                            }
+                          >
+                            {option.name}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           {thread.live?.text && (
             <p className="m-0 break-words whitespace-pre-wrap text-[15px] leading-7">
               {thread.live.text}
@@ -416,13 +499,43 @@ export function HomeScreen({
               </div>
             </div>
           )}
-          {thread.live?.busy && !thread.live.text && !thread.live.permission && (
-            <p className="m-0 text-sm text-muted-foreground">
-              {thread.live.starting
-                ? "Starting the agent. The first time can take a minute or two while it is set up…"
-                : "Working…"}
-            </p>
+          {thread.live?.question && (
+            <div
+              className="flex flex-col gap-3 self-start rounded-2xl border border-border bg-card px-4 py-3"
+              role="group"
+              aria-label="Question from the agent"
+            >
+              <span className="text-sm">{thread.live.question.text}</span>
+              {thread.live.question.options?.length ? (
+                <div className="flex flex-wrap gap-2">
+                  {thread.live.question.options.map((option) => (
+                    <Button
+                      key={option}
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        chatId && void window.kairo.sendChat(chatId, option, agent?.id)
+                      }
+                    >
+                      {option}
+                    </Button>
+                  ))}
+                </div>
+              ) : (
+                <span className="text-xs text-muted-foreground">Type your answer below.</span>
+              )}
+            </div>
           )}
+          {thread.live?.busy &&
+            !thread.live.text &&
+            !thread.live.permission &&
+            !thread.live.question && (
+              <p className="m-0 text-sm text-muted-foreground">
+                {thread.live.starting
+                  ? "Starting the agent. The first time can take a minute or two while it is set up…"
+                  : "Working…"}
+              </p>
+            )}
           {sendError && (
             <p role="alert" className="m-0 text-sm text-destructive">
               {sendError}

@@ -37,6 +37,7 @@ import type {
 import type { WorkspaceSelection } from "../../../domain/task-workspace.js";
 import type { ChatEvent } from "../../../domain/chat.js";
 import { AcpChats, acpCommand } from "../../../infrastructure/acp/acp-chats.js";
+import { Orchestrator } from "../../../infrastructure/orchestrator/orchestrator.js";
 import type { TerminalDesktopBootstrap } from "../shared/terminal-api.js";
 
 export type TerminalDesktopRequest = { id: number; method: string; args: unknown[] };
@@ -106,11 +107,51 @@ export async function createTerminalDesktopRuntime(
   }
   let agentPath: string | undefined;
   let claudePath: string | undefined;
-  const chats =
+  // Nothing is running after a restart, so tasks that were still going did not finish.
+  store.interruptTasks();
+  const orchestrator: Orchestrator = new Orchestrator({
+    store,
+    chats: () => chats,
+    // A child chat has its own private folder like any chat, but its agent works in the parent's.
+    createChild: async (parent, title) => {
+      const root = chatsRoot();
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      const resolvedRoot = await realpath(root);
+      const directory = join(resolvedRoot, randomUUID().slice(0, 8));
+      await mkdir(directory, { mode: 0o700 });
+      const child = store.registerWorkspace({
+        repositoryPath: resolvedRoot,
+        directory,
+        kind: "folder",
+        managed: false,
+        chat: true,
+        name: title,
+        parentChatId: parent.id,
+      });
+      emit("sessions:changed", undefined);
+      return child;
+    },
+    agents: async () => {
+      // Children start their agents without going through chat:send, so find the paths here.
+      agentPath ??= await agents.path?.();
+      claudePath ??= await agents.locate?.("claude");
+      return (await agents.refresh()).map(({ id, name, installed }) => ({ id, name, installed }));
+    },
+    changed: (id) => emit("chat:changed", id),
+  });
+  const chats: AcpChats =
     options.chats ??
     new AcpChats({
       append: (id, events, agentId) => store.appendChat(id, events, agentId),
-      changed: (id) => emit("chat:changed", id),
+      changed: (id) => {
+        emit("chat:changed", id);
+        orchestrator.onChange(id);
+      },
+      tools: {
+        open: (id) => orchestrator.open(id),
+        close: (id) => orchestrator.closeSession(id),
+      },
+      finished: (id, outcome) => orchestrator.finished(id, outcome),
       loadState: (id) => store.chatAgentState(id),
       saveSession: (id, agentId, sessionId) => store.saveChatAgentSession(id, agentId, sessionId),
       saveConfig: (id, config) => store.saveChatConfig(id, config),
@@ -444,6 +485,7 @@ export async function createTerminalDesktopRuntime(
     if (closePromise) return closePromise;
     closed = true;
     chats.close();
+    orchestrator.close();
     terminals.beginClose();
     if (nativeTimer) clearTimeout(nativeTimer);
     closePromise = (async () => {
@@ -791,11 +833,13 @@ export async function createTerminalDesktopRuntime(
         const live = chats.live(first);
         const config = chats.config(first);
         const commands = chats.commands(first);
+        const tasks = orchestrator.tasksFor(first);
         return {
           ...store.chatThread(first),
           ...(live ? { live } : {}),
           ...(config ? { config } : {}),
           ...(commands ? { commands } : {}),
+          ...(tasks.length ? { tasks } : {}),
         };
       case "chat:send": {
         if (typeof first !== "string" || typeof second !== "string")
@@ -803,6 +847,13 @@ export async function createTerminalDesktopRuntime(
         const target = workspace(first);
         const body = chatEvent({ kind: "user", text: second.trim() });
         if (!body.text) throw new Error("Write a message first.");
+        // While the agent is waiting on a question of its own, the next message is the answer.
+        if (chats.asking(target.id)) {
+          store.appendChat(target.id, [body]);
+          chats.answerQuestion(target.id, body.text);
+          emit("chat:changed", target.id);
+          return;
+        }
         const agentId = chatAgent(third) ?? store.chatThread(target.id).agentId;
         if (!agentId) throw new Error("Choose an agent first.");
         if (!chats.supports(agentId)) {

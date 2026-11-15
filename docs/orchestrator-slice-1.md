@@ -1,6 +1,6 @@
 # Orchestrator, slice 1
 
-Status: proposal. Written 16 November 2026 after reading t3code's
+Status: built (see "As built" at the end). Written 16 November 2026 after reading t3code's
 `docs/orchestration-v2/orchestrator-mcp-server.md` (checked out under `~/Computer-Science/open-source/t3code`).
 
 ## Idea
@@ -82,3 +82,26 @@ migration.
 With the fixture agent, an orchestrator chat delegates two tasks, one child asks a question, the
 question shows in the orchestrator's chat, answering it lets the child finish, and both results
 come back to the orchestrator. `pnpm check`, `pnpm test` and `pnpm format:check` pass.
+
+## As built
+
+Built as planned, with these differences:
+
+- **No worktrees yet.** A child chat has its own private chat folder, but its agent works in the
+  parent's folder. A workspace's `directory` is unique and worktree creation is a background
+  operation that does not return a workspace, so isolation needs its own change. Until then,
+  children that edit files in one project can step on each other; give them non-overlapping work.
+- **`task_status` has no diff stats** and `orchestrator_capabilities` lists agents, not models.
+  Both need the review code and a running agent, and neither blocks delegation.
+- **`delegate_task` also takes `model` and `effort`**, in the agent's own names (Claude: `haiku`,
+  `low`). They are applied when the child's agent starts; an unknown value is ignored.
+- **`task_status` also takes `wait: true`**, with the same exits as `delegate_task`'s wait mode.
+- **Finishing is not pushed to the agent.** A finished async task adds a notice to the parent's
+  thread and updates its task card; the agent learns of it when it calls `task_status`.
+- **Children get no tools** (no nested delegation), and tasks that were still going when the app
+  quit are marked `interrupted` on the next start.
+- **`ask_user` answers come from the next message** the user sends in that chat, or from the
+  option buttons on its card.
+- Every ACP chat of an agent that supports HTTP tool servers is given the `kairo` server, not only
+  chats meant to orchestrate. The tool descriptions tell the agent to delegate only when asked.
+- A token lasts until its agent session ends, 12 hours without use, or 24 hours in all.

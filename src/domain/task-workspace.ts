@@ -17,6 +17,8 @@ export interface TaskWorkspace {
   unavailable?: boolean;
   /** A chat on this computer, outside any project. */
   chat?: boolean;
+  /** Set on a chat an orchestrator chat started to do part of its work. */
+  parentChatId?: string;
 }
 
 export type WorkspaceSelection =

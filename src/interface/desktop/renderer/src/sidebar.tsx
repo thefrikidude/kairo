@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { Fragment, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import type { DesktopBootstrap, TaskWorkspace } from "../../shared/api.js";
 import { Icon } from "./chrome.js";
@@ -224,7 +224,26 @@ export function Sidebar({
           </Button>
         }
       >
-        {chats.map(renderWorkspace)}
+        {chats
+          .filter((chat) => !chat.parentChatId || !chats.some((c) => c.id === chat.parentChatId))
+          .map((chat) => {
+            // Tasks an orchestrator chat started sit under it.
+            const tasks = chats.filter((c) => c.parentChatId === chat.id);
+            return (
+              <Fragment key={chat.id}>
+                {renderWorkspace(chat)}
+                {tasks.length > 0 && (
+                  <div
+                    className="ml-4 border-l border-border pl-1"
+                    role="group"
+                    aria-label={`Tasks of ${chat.name ?? "this chat"}`}
+                  >
+                    {tasks.map(renderWorkspace)}
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
         {!chats.length && <p className="empty-session-list">No chats yet</p>}
       </Section>
       <Button

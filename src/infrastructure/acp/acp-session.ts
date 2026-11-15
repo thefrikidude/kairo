@@ -10,8 +10,12 @@ import {
   type ClientConnection,
   type RequestPermissionOutcome,
   type AvailableCommand,
+  type McpServer,
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
+
+/** A tool server for the agent to use; only the HTTP kind is supported. */
+export type AcpMcpServer = { name: string; url: string; headers: Record<string, string> };
 
 /** How to start an agent that speaks ACP on its stdin and stdout. */
 export type AcpCommand = { command: string; args: string[]; env?: NodeJS.ProcessEnv };
@@ -123,6 +127,7 @@ export class AcpSession {
     cwd: string,
     handlers: AcpHandlers,
     resume?: string,
+    tools: AcpMcpServer[] = [],
   ): Promise<AcpSession> {
     const child = spawn(command.command, command.args, {
       cwd,
@@ -217,6 +222,15 @@ export class AcpSession {
         }),
       );
       const capabilities = init.agentCapabilities;
+      // An agent that cannot use HTTP tool servers is not sent any.
+      const mcpServers: McpServer[] = capabilities?.mcpCapabilities?.http
+        ? tools.map((tool) => ({
+            type: "http" as const,
+            name: tool.name,
+            url: tool.url,
+            headers: Object.entries(tool.headers).map(([name, value]) => ({ name, value })),
+          }))
+        : [];
       let sessionId: string | undefined;
       let resumeProblem: string | undefined;
       let options: SessionConfigOption[] | null | undefined;
@@ -231,6 +245,7 @@ export class AcpSession {
                 connection.agent.request(methods.agent.session.resume, {
                   sessionId: resume,
                   cwd,
+                  mcpServers,
                 }),
               )
             ).configOptions;
@@ -241,7 +256,7 @@ export class AcpSession {
                 connection.agent.request(methods.agent.session.load, {
                   sessionId: resume,
                   cwd,
-                  mcpServers: [],
+                  mcpServers,
                 }),
               )
             ).configOptions;
@@ -259,7 +274,7 @@ export class AcpSession {
       const resumed = !!sessionId;
       if (!sessionId) {
         const created = await guard(
-          connection.agent.request(methods.agent.session.new, { cwd, mcpServers: [] }),
+          connection.agent.request(methods.agent.session.new, { cwd, mcpServers }),
         );
         sessionId = created.sessionId;
         options = created.configOptions;

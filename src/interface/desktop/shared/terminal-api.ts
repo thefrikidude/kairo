@@ -37,6 +37,7 @@ import type {
 } from "../../../infrastructure/tools/workspace-files.js";
 
 export type { ChatCommand, ChatConfigOption, ChatEvent, ChatLive, ChatThread };
+export type { ChatTask } from "../../../domain/delegation.js";
 export type {
   TerminalAgentInfo,
   TerminalSession,
