@@ -14,7 +14,7 @@ test("full CLI catalog uses installation aliases, requires dependencies and refr
     await writeFile(join(bin, name), "#!/bin/sh\nexit 0\n");
     await chmod(join(bin, name), 0o755);
   };
-  const discovery = new TerminalAgentDiscovery({ path: bin, home });
+  const discovery = new TerminalAgentDiscovery({ path: bin, home, systemDirs: [] });
   try {
     await add("cbc");
     await add("dst");

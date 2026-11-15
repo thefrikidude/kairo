@@ -46,6 +46,8 @@ export class TerminalAgentDiscovery {
       path?: string;
       home?: string;
       hydratePath?: () => Promise<string | undefined>;
+      /** Fixed install locations searched after PATH; tests pass [] to see only their own PATH. */
+      systemDirs?: string[];
     } = {},
   ) {}
   /** PATH including shell-managed installs, for starting agent adapters. */
@@ -68,9 +70,7 @@ export class TerminalAgentDiscovery {
         join(home, ".npm-global/bin"),
         join(home, ".cargo/bin"),
         join(home, ".bun/bin"),
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
+        ...(this.options.systemDirs ?? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]),
       ];
       return [...new Set(dirs.filter(isAbsolute))].join(delimiter);
     })());
