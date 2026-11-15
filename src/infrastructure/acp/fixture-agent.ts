@@ -14,17 +14,28 @@ import {
 
 let counter = 0;
 const resumedIds = new Set<string>();
-let model = "fast";
+const current: Record<string, string> = { model: "fast", mode: "default" };
 const configOptions = () => [
   {
     id: "model",
     name: "Model",
     category: "model",
     type: "select" as const,
-    currentValue: model,
+    currentValue: current.model!,
     options: [
       { value: "fast", name: "Fast" },
       { value: "smart", name: "Smart" },
+    ],
+  },
+  {
+    id: "mode",
+    name: "Mode",
+    category: "mode",
+    type: "select" as const,
+    currentValue: current.mode!,
+    options: [
+      { value: "default", name: "Manual" },
+      { value: "plan", name: "Plan" },
     ],
   },
 ];
@@ -58,7 +69,8 @@ agent({ name: "kairo-fixture-agent" })
     return { configOptions: configOptions() };
   })
   .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
-    if (params.configId === "model" && typeof params.value === "string") model = params.value;
+    if (typeof params.value === "string" && params.configId in current)
+      current[params.configId] = params.value;
     return { configOptions: configOptions() };
   })
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
@@ -99,7 +111,7 @@ agent({ name: "kairo-fixture-agent" })
       return { stopReason: "end_turn" };
     }
     if (text.startsWith("which model")) {
-      await say(`Model: ${model}`);
+      await say(`Model: ${current.model}`);
       return { stopReason: "end_turn" };
     }
     await say("You said: ");

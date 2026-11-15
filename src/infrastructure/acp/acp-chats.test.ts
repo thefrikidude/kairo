@@ -137,6 +137,31 @@ test("preparing starts the agent so its model can be changed and is used by the 
   }
 });
 
+test("the permission mode is a setting like the model, kept across a restart", async () => {
+  const memory: { sessionId?: string; config: Record<string, string> } = { config: {} };
+  const before = harness(memory);
+  try {
+    before.chats.prepare("c1", tmpdir(), "fixture");
+    while (!before.chats.config("c1")) await new Promise((resolve) => setTimeout(resolve, 10));
+    const mode = before.chats.config("c1")?.find((option) => option.category === "mode");
+    assert.deepEqual(
+      mode?.values.map((value) => value.value),
+      ["default", "plan"],
+    );
+    await before.chats.setConfig("c1", "mode", "plan");
+  } finally {
+    before.chats.close();
+  }
+  const after = harness(memory);
+  try {
+    after.chats.prepare("c1", tmpdir(), "fixture");
+    while (!after.chats.config("c1")) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(after.chats.config("c1")?.find((option) => option.id === "mode")?.current, "plan");
+  } finally {
+    after.chats.close();
+  }
+});
+
 test("the agent's slash commands are available once it has started", async () => {
   const { chats } = harness();
   try {

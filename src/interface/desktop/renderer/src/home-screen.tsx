@@ -162,7 +162,10 @@ export function HomeScreen({
               .join("  "),
           }))
       : [];
-  const model = thread.config?.find((option) => option.category === "model");
+  // The agent's own settings worth switching mid-chat: permission mode and model.
+  const pickers = (["mode", "model"] as const).flatMap(
+    (category) => thread.config?.filter((option) => option.category === category) ?? [],
+  );
   /** Saves new messages (and the selected agent) with the backend, then shows what it stored. */
   const append = (events: Omit<ChatEvent, "id" | "createdAt">[], agentId?: string) => {
     if (!chatId) {
@@ -308,31 +311,33 @@ export function HomeScreen({
       }
       trailing={
         <>
-          {chatId && model && (
-            <Select
-              value={model.current}
-              disabled={!!thread.live?.busy}
-              onValueChange={(value) => {
-                setSendError("");
-                void window.kairo
-                  .setChatConfig(chatId, model.id, value)
-                  .catch((cause: unknown) =>
-                    setSendError(cause instanceof Error ? cause.message : String(cause)),
-                  );
-              }}
-            >
-              <SelectTrigger aria-label="Model" className="h-8 max-w-48 border-0 text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {model.values.map((item) => (
-                  <SelectItem key={item.value} value={item.value}>
-                    {item.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
+          {chatId &&
+            pickers.map((option) => (
+              <Select
+                key={option.id}
+                value={option.current}
+                disabled={!!thread.live?.busy}
+                onValueChange={(value) => {
+                  setSendError("");
+                  void window.kairo
+                    .setChatConfig(chatId, option.id, value)
+                    .catch((cause: unknown) =>
+                      setSendError(cause instanceof Error ? cause.message : String(cause)),
+                    );
+                }}
+              >
+                <SelectTrigger aria-label={option.name} className="h-8 max-w-48 border-0 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {option.values.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ))}
           <Select
             value={agent?.id ?? ""}
             disabled={pending || !agents.length}
