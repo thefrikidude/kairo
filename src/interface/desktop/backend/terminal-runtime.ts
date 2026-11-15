@@ -781,10 +781,12 @@ export async function createTerminalDesktopRuntime(
         if (typeof first !== "string") throw new Error("Choose a chat.");
         const live = chats.live(first);
         const config = chats.config(first);
+        const commands = chats.commands(first);
         return {
           ...store.chatThread(first),
           ...(live ? { live } : {}),
           ...(config ? { config } : {}),
+          ...(commands ? { commands } : {}),
         };
       case "chat:send": {
         if (typeof first !== "string" || typeof second !== "string")

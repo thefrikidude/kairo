@@ -19,6 +19,8 @@ export type ChatLive = {
   text: string;
   permission?: { id: string; title: string; options: { id: string; name: string; kind: string }[] };
 };
+/** A slash command the agent offers, such as /compact. Sending "/name" as a message runs it. */
+export type ChatCommand = { name: string; description: string; hint?: string };
 /** A setting the agent lets you change in a chat, such as which model it uses. */
 export type ChatConfigOption = {
   id: string;
@@ -38,4 +40,6 @@ export type ChatThread = {
   live?: ChatLive;
   /** The agent's settings, once its process has started. Not stored. */
   config?: ChatConfigOption[];
+  /** Slash commands the agent offers. Not stored. */
+  commands?: ChatCommand[];
 };

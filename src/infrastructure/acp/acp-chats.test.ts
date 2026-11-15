@@ -134,6 +134,21 @@ test("preparing starts the agent so its model can be changed and is used by the 
   }
 });
 
+test("the agent's slash commands are available once it has started", async () => {
+  const { chats } = harness();
+  try {
+    chats.prepare("c1", tmpdir(), "fixture");
+    while (!chats.commands("c1")) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(
+      chats.commands("c1")?.map((command) => command.name),
+      ["compact", "review"],
+    );
+    assert.equal(chats.commands("c1")?.[1]?.hint, "branch or PR");
+  } finally {
+    chats.close();
+  }
+});
+
 test("a chosen model is applied again when the agent restarts", async () => {
   const { chats, saved, settled } = harness();
   try {

@@ -33,10 +33,23 @@ agent({ name: "kairo-fixture-agent" })
     protocolVersion: PROTOCOL_VERSION,
     agentCapabilities: {},
   }))
-  .onRequest(methods.agent.session.new, () => ({
-    sessionId: `fixture-${++counter}`,
-    configOptions: configOptions(),
-  }))
+  .onRequest(methods.agent.session.new, async ({ client }) => {
+    const sessionId = `fixture-${++counter}`;
+    // Sent just after the session exists, as real agents do.
+    setTimeout(() => {
+      void client.notify(methods.client.session.update, {
+        sessionId,
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [
+            { name: "compact", description: "Summarise the conversation so far" },
+            { name: "review", description: "Review a change", input: { hint: "branch or PR" } },
+          ],
+        },
+      });
+    }, 20);
+    return { sessionId, configOptions: configOptions() };
+  })
   .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
     if (params.configId === "model" && typeof params.value === "string") model = params.value;
     return { configOptions: configOptions() };

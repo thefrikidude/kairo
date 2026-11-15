@@ -17,7 +17,13 @@ import {
   SelectValue,
 } from "./components/ui/select.js";
 import { cn } from "./lib/utils.js";
-import type { ChatConfigOption, ChatEvent, ChatLive, ChatThread } from "../../shared/api.js";
+import type {
+  ChatCommand,
+  ChatConfigOption,
+  ChatEvent,
+  ChatLive,
+  ChatThread,
+} from "../../shared/api.js";
 import type { StartOptions } from "./new-session.js";
 
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
@@ -28,12 +34,14 @@ type Thread = {
   messages: Message[];
   live?: ChatLive;
   config?: ChatConfigOption[];
+  commands?: ChatCommand[];
 };
 
 const toThread = (value: ChatThread): Thread => ({
   agentId: value.agentId,
   live: value.live,
   config: value.config,
+  commands: value.commands,
   messages: value.events.map((event) => ({ id: event.id, role: event.kind, text: event.text })),
 });
 
@@ -137,6 +145,23 @@ export function HomeScreen({
   useEffect(() => {
     if (chatId && agent?.id) void window.kairo.prepareChat(chatId, agent.id).catch(() => {});
   }, [chatId, agent?.id]);
+  // Typing "/" at the start offers the agent's slash commands; picking one fills it in.
+  const [menuClosed, setMenuClosed] = useState(false);
+  useEffect(() => setMenuClosed(false), [text]);
+  const slash = /^\/(\S*)$/.exec(text);
+  const commandItems =
+    chatId && slash && !menuClosed
+      ? (thread.commands ?? [])
+          .filter((command) => command.name.toLowerCase().startsWith(slash[1]!.toLowerCase()))
+          .slice(0, 60)
+          .map((command) => ({
+            id: command.name,
+            label: `/${command.name}`,
+            detail: [command.hint && `<${command.hint}>`, command.description]
+              .filter(Boolean)
+              .join("  "),
+          }))
+      : [];
   const model = thread.config?.find((option) => option.category === "model");
   /** Saves new messages (and the selected agent) with the backend, then shows what it stored. */
   const append = (events: Omit<ChatEvent, "id" | "createdAt">[], agentId?: string) => {
@@ -236,6 +261,12 @@ export function HomeScreen({
       label="Message"
       placeholder={agent ? `Message ${agent.name}…` : "Install an agent to start chatting"}
       canSend={!!text.trim() && !starting && !thread.live?.busy}
+      menu={{
+        label: "Commands",
+        items: commandItems,
+        onPick: (id) => setText(`/${id} `),
+        onDismiss: () => setMenuClosed(true),
+      }}
       onStop={chatId && thread.live?.busy ? () => void window.kairo.cancelChat(chatId) : undefined}
       leading={
         location && (

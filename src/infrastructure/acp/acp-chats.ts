@@ -1,4 +1,10 @@
-import type { ChatConfigOption, ChatEvent, ChatLive, ChatThread } from "../../domain/chat.js";
+import type {
+  ChatCommand,
+  ChatConfigOption,
+  ChatEvent,
+  ChatLive,
+  ChatThread,
+} from "../../domain/chat.js";
 import { AcpSession, type AcpCommand, type AcpHandlers } from "./acp-session.js";
 
 /** Agents Kairo can chat with over ACP, and how to start each one's ACP adapter. */
@@ -37,6 +43,7 @@ type Entry = {
   /** Settings the user picked, applied again if the agent process has to restart. */
   chosen: Record<string, string>;
   config?: ChatConfigOption[];
+  commands?: ChatCommand[];
   live: ChatLive;
   /** Stop was pressed before the agent was ready to receive the message. */
   stopped?: boolean;
@@ -89,6 +96,11 @@ export class AcpChats {
   config(chatId: string): ChatConfigOption[] | undefined {
     const entry = this.entries.get(chatId);
     return entry?.session?.config ?? entry?.config;
+  }
+
+  /** The slash commands the agent offers. */
+  commands(chatId: string): ChatCommand[] | undefined {
+    return this.entries.get(chatId)?.commands;
   }
 
   /** Starts the agent ahead of the first message, so its settings can be shown and changed. */
@@ -157,6 +169,7 @@ export class AcpChats {
     entry.session = undefined;
     entry.starting = undefined;
     entry.config = undefined;
+    entry.commands = undefined;
   }
 
   /** Starts the agent process once; later callers share the same start. */
@@ -203,6 +216,10 @@ export class AcpChats {
       },
       config: (options) => {
         entry.config = options;
+        this.changed(chatId, true);
+      },
+      commands: (commands) => {
+        entry.commands = commands;
         this.changed(chatId, true);
       },
     };

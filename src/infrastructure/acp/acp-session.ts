@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
-import type { ChatConfigOption } from "../../domain/chat.js";
+import type { ChatCommand, ChatConfigOption } from "../../domain/chat.js";
 import {
   PROTOCOL_VERSION,
   RequestError,
@@ -10,6 +10,7 @@ import {
   type ActiveSession,
   type ClientConnection,
   type RequestPermissionOutcome,
+  type AvailableCommand,
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
 
@@ -31,9 +32,18 @@ export type AcpHandlers = {
   permission(request: AcpPermissionRequest): void;
   /** The agent changed its own settings, for example after switching model. */
   config?(options: ChatConfigOption[]): void;
+  /** The agent's slash commands, sent when the session starts and whenever they change. */
+  commands?(commands: ChatCommand[]): void;
 };
 
 const AUTH_REQUIRED = -32000;
+
+export const chatCommands = (commands: AvailableCommand[]): ChatCommand[] =>
+  commands.map((command) => ({
+    name: command.name,
+    description: command.description,
+    hint: command.input?.hint,
+  }));
 
 /** Keeps the choices the UI can show (selects); flattens grouped options. */
 export function chatConfig(options: SessionConfigOption[] | null | undefined): ChatConfigOption[] {
@@ -134,6 +144,10 @@ export class AcpSession {
           });
         }),
     );
+    app.onNotification(methods.client.session.update, ({ params }) => {
+      if (params.update.sessionUpdate === "available_commands_update")
+        handlers.commands?.(chatCommands(params.update.availableCommands));
+    });
     const connection = app.connect(
       ndJsonStream(
         Writable.toWeb(child.stdin!),

@@ -14,7 +14,13 @@ import type {
   GitWorktree,
   WorkspaceSelection,
 } from "../../../domain/task-workspace.js";
-import type { ChatConfigOption, ChatEvent, ChatLive, ChatThread } from "../../../domain/chat.js";
+import type {
+  ChatCommand,
+  ChatConfigOption,
+  ChatEvent,
+  ChatLive,
+  ChatThread,
+} from "../../../domain/chat.js";
 import type {
   WorkspaceTerminal,
   TerminalSnapshot,
@@ -30,7 +36,7 @@ import type {
   WorkspaceEntry,
 } from "../../../infrastructure/tools/workspace-files.js";
 
-export type { ChatConfigOption, ChatEvent, ChatLive, ChatThread };
+export type { ChatCommand, ChatConfigOption, ChatEvent, ChatLive, ChatThread };
 export type {
   TerminalAgentInfo,
   TerminalSession,
