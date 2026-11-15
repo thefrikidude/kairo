@@ -117,6 +117,40 @@ test("stopping before the agent is ready sends nothing", async () => {
   }
 });
 
+test("preparing starts the agent so its model can be changed and is used by the next message", async () => {
+  const { chats, saved, settled } = harness();
+  try {
+    assert.equal(chats.config("c1"), undefined);
+    chats.prepare("c1", tmpdir(), "fixture");
+    while (!chats.config("c1")) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(chats.config("c1")?.[0]?.current, "fast");
+    await chats.setConfig("c1", "model", "smart");
+    assert.equal(chats.config("c1")?.[0]?.current, "smart");
+    await chats.send("c1", tmpdir(), "fixture", "which model");
+    await settled();
+    assert.equal(saved.at(-1)?.text, "Model: smart");
+  } finally {
+    chats.close();
+  }
+});
+
+test("a chosen model is applied again when the agent restarts", async () => {
+  const { chats, saved, settled } = harness();
+  try {
+    chats.prepare("c1", tmpdir(), "fixture");
+    while (!chats.config("c1")) await new Promise((resolve) => setTimeout(resolve, 10));
+    await chats.setConfig("c1", "model", "smart");
+    await chats.send("c1", tmpdir(), "fixture", "fail now");
+    await settled();
+    assert.equal(saved.at(-1)?.kind, "notice");
+    await chats.send("c1", tmpdir(), "fixture", "which model");
+    await settled();
+    assert.equal(saved.at(-1)?.text, "Model: smart");
+  } finally {
+    chats.close();
+  }
+});
+
 test("an agent without an ACP adapter is not supported", async () => {
   const { chats } = harness();
   assert.equal(chats.supports("codex"), false);

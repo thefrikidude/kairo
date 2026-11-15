@@ -14,7 +14,7 @@ import type {
   GitWorktree,
   WorkspaceSelection,
 } from "../../../domain/task-workspace.js";
-import type { ChatEvent, ChatLive, ChatThread } from "../../../domain/chat.js";
+import type { ChatConfigOption, ChatEvent, ChatLive, ChatThread } from "../../../domain/chat.js";
 import type {
   WorkspaceTerminal,
   TerminalSnapshot,
@@ -30,7 +30,7 @@ import type {
   WorkspaceEntry,
 } from "../../../infrastructure/tools/workspace-files.js";
 
-export type { ChatEvent, ChatLive, ChatThread };
+export type { ChatConfigOption, ChatEvent, ChatLive, ChatThread };
 export type {
   TerminalAgentInfo,
   TerminalSession,
@@ -118,6 +118,10 @@ export interface TerminalDesktopApi {
   chatThread(workspaceId: string): Promise<ChatThread>;
   /** Sends a message to the chat's agent; the reply arrives through `onChatChanged`. */
   sendChat(workspaceId: string, text: string, agentId?: string): Promise<void>;
+  /** Starts the chat's agent ahead of the first message, so its settings (model) can be shown. */
+  prepareChat(workspaceId: string, agentId?: string): Promise<void>;
+  /** Changes one of the agent's settings, such as the model. */
+  setChatConfig(workspaceId: string, configId: string, value: string): Promise<void>;
   /** Answers an agent's permission request; no option cancels it. */
   answerChat(workspaceId: string, requestId: string, optionId?: string): Promise<void>;
   /** Stops the agent's current reply. */

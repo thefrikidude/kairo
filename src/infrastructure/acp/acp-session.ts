@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
+import type { ChatConfigOption } from "../../domain/chat.js";
 import {
   PROTOCOL_VERSION,
   RequestError,
@@ -9,6 +10,7 @@ import {
   type ActiveSession,
   type ClientConnection,
   type RequestPermissionOutcome,
+  type SessionConfigOption,
 } from "@agentclientprotocol/sdk";
 
 /** How to start an agent that speaks ACP on its stdin and stdout. */
@@ -27,9 +29,34 @@ export type AcpHandlers = {
   /** A finished piece of the conversation worth keeping. */
   item(kind: "agent" | "tool_call", text: string): void;
   permission(request: AcpPermissionRequest): void;
+  /** The agent changed its own settings, for example after switching model. */
+  config?(options: ChatConfigOption[]): void;
 };
 
 const AUTH_REQUIRED = -32000;
+
+/** Keeps the choices the UI can show (selects); flattens grouped options. */
+export function chatConfig(options: SessionConfigOption[] | null | undefined): ChatConfigOption[] {
+  return (options ?? []).flatMap((option) => {
+    if (option.type !== "select") return [];
+    const values = (option.options as { value?: string; name: string; options?: unknown[] }[])
+      .flatMap((entry) =>
+        "options" in entry && Array.isArray(entry.options)
+          ? (entry.options as { value: string; name: string }[])
+          : [entry as { value: string; name: string }],
+      )
+      .map((entry) => ({ value: entry.value, name: entry.name }));
+    return [
+      {
+        id: option.id,
+        name: option.name,
+        category: option.category ?? undefined,
+        current: option.currentValue,
+        values,
+      },
+    ];
+  });
+}
 
 /** One agent process and its ACP conversation. */
 export class AcpSession {
@@ -40,7 +67,26 @@ export class AcpSession {
     private readonly pending: Map<string, (outcome: RequestPermissionOutcome) => void>,
     private readonly guard: <T>(work: Promise<T>) => Promise<T>,
     private readonly handlers: AcpHandlers,
+    private options: ChatConfigOption[],
   ) {}
+
+  /** The agent's settings, as last reported. */
+  get config(): ChatConfigOption[] {
+    return this.options;
+  }
+
+  /** Changes one setting, for example the model, and returns the settings as they now are. */
+  async setConfig(configId: string, value: string): Promise<ChatConfigOption[]> {
+    const response = await this.guard(
+      this.connection.agent.request(methods.agent.session.setConfigOption, {
+        sessionId: this.active.sessionId,
+        configId,
+        value,
+      }),
+    );
+    this.options = chatConfig(response.configOptions);
+    return this.options;
+  }
 
   static async start(command: AcpCommand, cwd: string, handlers: AcpHandlers): Promise<AcpSession> {
     const child = spawn(command.command, command.args, {
@@ -105,7 +151,15 @@ export class AcpSession {
         }),
       );
       const active = await guard(connection.agent.buildSession(cwd).start());
-      return new AcpSession(child, connection, active, pending, guard, handlers);
+      return new AcpSession(
+        child,
+        connection,
+        active,
+        pending,
+        guard,
+        handlers,
+        chatConfig(active.newSessionResponse.configOptions),
+      );
     } catch (error) {
       connection.close();
       child.kill();
@@ -139,6 +193,9 @@ export class AcpSession {
           buffer += update.content.text;
           this.handlers.delta(update.content.text);
         }
+      } else if (update.sessionUpdate === "config_option_update") {
+        this.options = chatConfig(update.configOptions);
+        this.handlers.config?.(this.options);
       } else if (update.sessionUpdate === "tool_call") {
         flush();
         this.handlers.item("tool_call", update.title);

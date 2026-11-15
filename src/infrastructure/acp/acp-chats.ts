@@ -1,4 +1,4 @@
-import type { ChatEvent, ChatLive, ChatThread } from "../../domain/chat.js";
+import type { ChatConfigOption, ChatEvent, ChatLive, ChatThread } from "../../domain/chat.js";
 import { AcpSession, type AcpCommand, type AcpHandlers } from "./acp-session.js";
 
 /** Agents Kairo can chat with over ACP, and how to start each one's ACP adapter. */
@@ -32,6 +32,11 @@ type Draft = Omit<ChatEvent, "id" | "createdAt">;
 type Entry = {
   session?: AcpSession;
   starting?: Promise<AcpSession>;
+  /** The agent this conversation runs on; switching agents starts a new process. */
+  agentId?: string;
+  /** Settings the user picked, applied again if the agent process has to restart. */
+  chosen: Record<string, string>;
+  config?: ChatConfigOption[];
   live: ChatLive;
   /** Stop was pressed before the agent was ready to receive the message. */
   stopped?: boolean;
@@ -69,14 +74,47 @@ export class AcpChats {
   async send(chatId: string, directory: string, agentId: string, text: string): Promise<void> {
     const command = this.deps.command(agentId);
     if (!command) throw new Error("This agent cannot chat in Kairo yet.");
-    const entry = this.entries.get(chatId) ?? { live: { busy: false, text: "" } };
+    const entry = this.entry(chatId);
     if (entry.live.busy) throw new Error("The agent is still replying. Stop it or wait.");
-    this.entries.set(chatId, entry);
+    if (entry.agentId && entry.agentId !== agentId) this.reset(entry);
+    entry.agentId = agentId;
     entry.live = { busy: true, starting: !entry.session, text: "" };
     entry.stopped = false;
     this.deps.append(chatId, [{ kind: "user", text }], agentId);
     this.changed(chatId, true);
     void this.run(chatId, entry, command, directory, agentId, text);
+  }
+
+  /** The agent's settings (model and so on), once its process is running. */
+  config(chatId: string): ChatConfigOption[] | undefined {
+    const entry = this.entries.get(chatId);
+    return entry?.session?.config ?? entry?.config;
+  }
+
+  /** Starts the agent ahead of the first message, so its settings can be shown and changed. */
+  prepare(chatId: string, directory: string, agentId: string): void {
+    const command = this.deps.command(agentId);
+    if (!command) return;
+    const entry = this.entry(chatId);
+    if (entry.live.busy || entry.session || entry.starting) return;
+    if (entry.agentId && entry.agentId !== agentId) this.reset(entry);
+    entry.agentId = agentId;
+    this.ensure(chatId, entry, command, directory, agentId).then(
+      () => this.changed(chatId, true),
+      () => {
+        // Quiet here; sending a message will try again and report what went wrong.
+        entry.starting = undefined;
+      },
+    );
+  }
+
+  async setConfig(chatId: string, configId: string, value: string): Promise<void> {
+    const entry = this.entries.get(chatId);
+    if (!entry?.session) throw new Error("The agent is not running yet.");
+    if (entry.live.busy) throw new Error("Wait for the agent to finish replying first.");
+    entry.config = await entry.session.setConfig(configId, value);
+    entry.chosen[configId] = value;
+    this.changed(chatId, true);
   }
 
   answer(chatId: string, requestId: string, optionId?: string): void {
@@ -100,8 +138,74 @@ export class AcpChats {
   }
 
   closeChat(chatId: string): void {
-    this.entries.get(chatId)?.session?.close();
+    const entry = this.entries.get(chatId);
+    if (entry) this.reset(entry);
     this.entries.delete(chatId);
+  }
+
+  private entry(chatId: string): Entry {
+    let entry = this.entries.get(chatId);
+    if (!entry) {
+      entry = { chosen: {}, live: { busy: false, text: "" } };
+      this.entries.set(chatId, entry);
+    }
+    return entry;
+  }
+
+  private reset(entry: Entry): void {
+    entry.session?.close();
+    entry.session = undefined;
+    entry.starting = undefined;
+    entry.config = undefined;
+  }
+
+  /** Starts the agent process once; later callers share the same start. */
+  private ensure(
+    chatId: string,
+    entry: Entry,
+    command: AcpCommand,
+    directory: string,
+    agentId: string,
+  ): Promise<AcpSession> {
+    if (entry.session) return Promise.resolve(entry.session);
+    entry.starting ??= (async () => {
+      const session = await (this.deps.start ?? AcpSession.start)(
+        command,
+        directory,
+        this.handlers(chatId, entry, agentId),
+      );
+      entry.session = session;
+      for (const [id, value] of Object.entries(entry.chosen)) {
+        const option = session.config.find((item) => item.id === id);
+        if (option && option.current !== value) await session.setConfig(id, value).catch(() => {});
+      }
+      entry.config = session.config;
+      return session;
+    })();
+    return entry.starting;
+  }
+
+  private handlers(chatId: string, entry: Entry, agentId: string): AcpHandlers {
+    return {
+      delta: (chunk) => {
+        entry.live = { ...entry.live, text: entry.live.text + chunk };
+        this.changed(chatId);
+      },
+      item: (kind, body) => {
+        // A finished reply moves from live text into history, so it never shows twice.
+        if (kind === "agent") entry.live = { ...entry.live, text: "" };
+        this.deps.append(chatId, [{ kind, text: body, agentId }]);
+        this.changed(chatId, true);
+      },
+      permission: (request) => {
+        entry.live = { ...entry.live, permission: request };
+        this.changed(chatId, true);
+      },
+      config: (options) => {
+        entry.config = options;
+        this.changed(chatId, true);
+      },
+    };
   }
 
   close(): void {
@@ -118,35 +222,14 @@ export class AcpChats {
     agentId: string,
     text: string,
   ): Promise<void> {
-    const handlers: AcpHandlers = {
-      delta: (chunk) => {
-        entry.live = { ...entry.live, text: entry.live.text + chunk };
-        this.changed(chatId);
-      },
-      item: (kind, body) => {
-        // A finished reply moves from live text into history, so it never shows twice.
-        if (kind === "agent") entry.live = { ...entry.live, text: "" };
-        this.deps.append(chatId, [{ kind, text: body, agentId }]);
-        this.changed(chatId, true);
-      },
-      permission: (request) => {
-        entry.live = { ...entry.live, permission: request };
-        this.changed(chatId, true);
-      },
-    };
     try {
-      if (!entry.session) {
-        entry.starting ??= (this.deps.start ?? AcpSession.start)(command, directory, handlers);
-        entry.session = await entry.starting;
-        entry.live = { ...entry.live, starting: false };
-        this.changed(chatId, true);
-      }
-      if (!entry.stopped) await entry.session.prompt(text);
+      const session = await this.ensure(chatId, entry, command, directory, agentId);
+      entry.live = { ...entry.live, starting: false };
+      this.changed(chatId, true);
+      if (!entry.stopped) await session.prompt(text);
     } catch (error) {
       // The agent process may be dead or confused; the next message starts a fresh one.
-      entry.session?.close();
-      entry.session = undefined;
-      entry.starting = undefined;
+      this.reset(entry);
       if (!this.closed)
         this.deps.append(chatId, [
           { kind: "notice", text: error instanceof Error ? error.message : String(error), agentId },

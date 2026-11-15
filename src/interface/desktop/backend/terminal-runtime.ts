@@ -780,7 +780,12 @@ export async function createTerminalDesktopRuntime(
       case "chat:thread":
         if (typeof first !== "string") throw new Error("Choose a chat.");
         const live = chats.live(first);
-        return live ? { ...store.chatThread(first), live } : store.chatThread(first);
+        const config = chats.config(first);
+        return {
+          ...store.chatThread(first),
+          ...(live ? { live } : {}),
+          ...(config ? { config } : {}),
+        };
       case "chat:send": {
         if (typeof first !== "string" || typeof second !== "string")
           throw new Error("Choose a chat and write a message.");
@@ -810,6 +815,21 @@ export async function createTerminalDesktopRuntime(
         await chats.send(target.id, target.directory, agentId, body.text);
         return;
       }
+      case "chat:prepare": {
+        if (typeof first !== "string") throw new Error("Choose a chat.");
+        const target = workspace(first);
+        const agentId = chatAgent(second) ?? store.chatThread(target.id).agentId;
+        if (!agentId || !chats.supports(agentId)) return;
+        agentPath ??= await agents.path?.();
+        claudePath ??= await agents.locate?.("claude");
+        chats.prepare(target.id, target.directory, agentId);
+        return;
+      }
+      case "chat:config":
+        if (typeof first !== "string" || typeof second !== "string" || typeof third !== "string")
+          throw new Error("Choose a chat and a setting.");
+        await chats.setConfig(first, second, third);
+        return;
       case "chat:answer":
         if (typeof first !== "string" || typeof second !== "string")
           throw new Error("Choose a chat and a request.");

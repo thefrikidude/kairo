@@ -90,3 +90,21 @@ test("an agent that cannot start fails with a readable error", async () => {
     /Could not start the agent/,
   );
 });
+
+test("the agent's model setting can be read and changed", async () => {
+  const { handlers } = record();
+  const session = await AcpSession.start(fixture, tmpdir(), handlers);
+  try {
+    const model = session.config.find((option) => option.category === "model");
+    assert.equal(model?.current, "fast");
+    assert.deepEqual(
+      model?.values.map((value) => value.value),
+      ["fast", "smart"],
+    );
+    const changed = await session.setConfig("model", "smart");
+    assert.equal(changed.find((option) => option.id === "model")?.current, "smart");
+    assert.equal(session.config.find((option) => option.id === "model")?.current, "smart");
+  } finally {
+    session.close();
+  }
+});

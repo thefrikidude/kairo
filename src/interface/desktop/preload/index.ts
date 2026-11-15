@@ -58,6 +58,9 @@ const api: DesktopApi = {
   chatThread: (workspaceId) => invoke("chat:thread", workspaceId),
   appendChat: (workspaceId, events, agentId) => invoke("chat:append", workspaceId, events, agentId),
   sendChat: (workspaceId, text, agentId) => invoke("chat:send", workspaceId, text, agentId),
+  prepareChat: (workspaceId, agentId) => invoke("chat:prepare", workspaceId, agentId),
+  setChatConfig: (workspaceId, configId, value) =>
+    invoke("chat:config", workspaceId, configId, value),
   answerChat: (workspaceId, requestId, optionId) =>
     invoke("chat:answer", workspaceId, requestId, optionId),
   cancelChat: (workspaceId) => invoke("chat:cancel", workspaceId),

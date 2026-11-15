@@ -19,8 +19,23 @@ export type ChatLive = {
   text: string;
   permission?: { id: string; title: string; options: { id: string; name: string; kind: string }[] };
 };
+/** A setting the agent lets you change in a chat, such as which model it uses. */
+export type ChatConfigOption = {
+  id: string;
+  name: string;
+  /** What the setting is for: "model", "mode", "thought_level" and so on. */
+  category?: string;
+  current: string;
+  values: { value: string; name: string }[];
+};
 /**
  * A chat's saved history and its selected agent. The thread of a chat is its workspace's id.
  * `live` is not stored: it is present only while an agent is replying.
  */
-export type ChatThread = { agentId?: string; events: ChatEvent[]; live?: ChatLive };
+export type ChatThread = {
+  agentId?: string;
+  events: ChatEvent[];
+  live?: ChatLive;
+  /** The agent's settings, once its process has started. Not stored. */
+  config?: ChatConfigOption[];
+};

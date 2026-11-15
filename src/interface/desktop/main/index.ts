@@ -199,6 +199,8 @@ function registerIpc(): void {
   handle("chat:thread", "chat:thread");
   handle("chat:append", "chat:append");
   handle("chat:send", "chat:send");
+  handle("chat:prepare", "chat:prepare");
+  handle("chat:config", "chat:config");
   handle("chat:answer", "chat:answer");
   handle("chat:cancel", "chat:cancel");
   handle("chat:import", "chat:import");

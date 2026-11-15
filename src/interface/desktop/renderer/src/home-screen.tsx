@@ -17,17 +17,23 @@ import {
   SelectValue,
 } from "./components/ui/select.js";
 import { cn } from "./lib/utils.js";
-import type { ChatEvent, ChatLive, ChatThread } from "../../shared/api.js";
+import type { ChatConfigOption, ChatEvent, ChatLive, ChatThread } from "../../shared/api.js";
 import type { StartOptions } from "./new-session.js";
 
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 type Message = { id: string; role: ChatEvent["kind"]; text: string };
-type Thread = { agentId?: string; messages: Message[]; live?: ChatLive };
+type Thread = {
+  agentId?: string;
+  messages: Message[];
+  live?: ChatLive;
+  config?: ChatConfigOption[];
+};
 
 const toThread = (value: ChatThread): Thread => ({
   agentId: value.agentId,
   live: value.live,
+  config: value.config,
   messages: value.events.map((event) => ({ id: event.id, role: event.kind, text: event.text })),
 });
 
@@ -127,6 +133,11 @@ export function HomeScreen({
     agents.find((item) => item.id === thread.agentId) ??
     agents.find((item) => item.id === last) ??
     agents[0];
+  // Start the agent in the background once a chat is open, so its model list is there to pick from.
+  useEffect(() => {
+    if (chatId && agent?.id) void window.kairo.prepareChat(chatId, agent.id).catch(() => {});
+  }, [chatId, agent?.id]);
+  const model = thread.config?.find((option) => option.category === "model");
   /** Saves new messages (and the selected agent) with the backend, then shows what it stored. */
   const append = (events: Omit<ChatEvent, "id" | "createdAt">[], agentId?: string) => {
     if (!chatId) {
@@ -265,18 +276,49 @@ export function HomeScreen({
         )
       }
       trailing={
-        <Select value={agent?.id ?? ""} disabled={pending || !agents.length} onValueChange={choose}>
-          <SelectTrigger aria-label="Agent" className="h-8 max-w-48 border-0 text-sm">
-            <SelectValue placeholder="No agents installed" />
-          </SelectTrigger>
-          <SelectContent>
-            {agents.map((item) => (
-              <SelectItem key={item.id} value={item.id}>
-                {item.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <>
+          {chatId && model && (
+            <Select
+              value={model.current}
+              disabled={!!thread.live?.busy}
+              onValueChange={(value) => {
+                setSendError("");
+                void window.kairo
+                  .setChatConfig(chatId, model.id, value)
+                  .catch((cause: unknown) =>
+                    setSendError(cause instanceof Error ? cause.message : String(cause)),
+                  );
+              }}
+            >
+              <SelectTrigger aria-label="Model" className="h-8 max-w-48 border-0 text-sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {model.values.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <Select
+            value={agent?.id ?? ""}
+            disabled={pending || !agents.length}
+            onValueChange={choose}
+          >
+            <SelectTrigger aria-label="Agent" className="h-8 max-w-48 border-0 text-sm">
+              <SelectValue placeholder="No agents installed" />
+            </SelectTrigger>
+            <SelectContent>
+              {agents.map((item) => (
+                <SelectItem key={item.id} value={item.id}>
+                  {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </>
       }
     />
   );

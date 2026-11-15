@@ -17,6 +17,8 @@ const methods = new Set([
   "chat:thread",
   "chat:append",
   "chat:send",
+  "chat:prepare",
+  "chat:config",
   "chat:answer",
   "chat:cancel",
   "chat:import",

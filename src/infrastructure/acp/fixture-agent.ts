@@ -1,7 +1,7 @@
 /**
  * A tiny ACP agent for tests and the verify harness, so no real agent or provider is needed.
  * It echoes each prompt back. A prompt starting with "ask" requests permission first, and one
- * starting with "fail" returns an error.
+ * starting with "fail" returns an error. It offers a "model" setting; "which model" reports it.
  */
 import { Readable, Writable } from "node:stream";
 import {
@@ -13,13 +13,34 @@ import {
 } from "@agentclientprotocol/sdk";
 
 let counter = 0;
+let model = "fast";
+const configOptions = () => [
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    type: "select" as const,
+    currentValue: model,
+    options: [
+      { value: "fast", name: "Fast" },
+      { value: "smart", name: "Smart" },
+    ],
+  },
+];
 
 agent({ name: "kairo-fixture-agent" })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: PROTOCOL_VERSION,
     agentCapabilities: {},
   }))
-  .onRequest(methods.agent.session.new, () => ({ sessionId: `fixture-${++counter}` }))
+  .onRequest(methods.agent.session.new, () => ({
+    sessionId: `fixture-${++counter}`,
+    configOptions: configOptions(),
+  }))
+  .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
+    if (params.configId === "model" && typeof params.value === "string") model = params.value;
+    return { configOptions: configOptions() };
+  })
   .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
     const text = params.prompt.map((block) => (block.type === "text" ? block.text : "")).join("");
     if (text.startsWith("fail"))
@@ -51,6 +72,10 @@ agent({ name: "kairo-fixture-agent" })
       const allowed =
         response.outcome.outcome === "selected" && response.outcome.optionId === "allow";
       await say(allowed ? "Done." : "Understood, I did not write it.");
+      return { stopReason: "end_turn" };
+    }
+    if (text.startsWith("which model")) {
+      await say(`Model: ${model}`);
       return { stopReason: "end_turn" };
     }
     await say("You said: ");
