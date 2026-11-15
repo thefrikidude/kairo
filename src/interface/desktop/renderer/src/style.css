@@ -1,23 +1,25 @@
 /* Shared semantic palette: components have the same layout in both themes. */
 :root {
   color-scheme: dark;
-  --bg: #1d1d1f;
-  --sidebar: #171718;
-  --surface: #262628;
-  --hover: #2b2b2e;
-  --text: #e9e9eb;
-  --muted: #98989e;
-  --line: #2e2e32;
-  --strong: #f0f0f0;
-  --on-strong: #202020;
-  --positive: #8fd5aa;
-  --positive-bg: #20372a;
-  --negative: #f0aaa6;
-  --negative-bg: #402725;
-  --warning: #e9ce94;
-  --warning-bg: #363020;
-  --focus: #a0a0a0;
-  --backdrop: #0008;
+  /* Colours follow T3 Code's default theme: a true-black canvas with slightly raised panels,
+     hairline white borders and a blue primary. */
+  --bg: #000;
+  --sidebar: #111;
+  --surface: #111;
+  --hover: #1a1a1a;
+  --text: #f5f5f5;
+  --muted: #a3a3a3;
+  --line: rgb(255 255 255 / 8%);
+  --strong: #4561ee;
+  --on-strong: #fff;
+  --positive: #34d399;
+  --positive-bg: #0f2a21;
+  --negative: #f87171;
+  --negative-bg: #2a1414;
+  --warning: #fbbf24;
+  --warning-bg: #2b2108;
+  --focus: #a3a3a3;
+  --backdrop: #000a;
   font:
     14px/1.5 -apple-system,
     BlinkMacSystemFont,
@@ -30,14 +32,14 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #fbfbfa;
-  --sidebar: #f3f3f1;
+  --bg: #fcfcfc;
+  --sidebar: #fafafa;
   --surface: #ffffff;
-  --hover: #ececea;
-  --text: #29292b;
-  --muted: #717175;
-  --line: #e6e6e3;
-  --strong: #262626;
+  --hover: #f4f4f5;
+  --text: #18181b;
+  --muted: #71717a;
+  --line: #e4e4e7;
+  --strong: #2f40d2;
   --on-strong: #fff;
   --positive: #25613c;
   --positive-bg: #e6f4eb;
