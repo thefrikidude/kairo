@@ -223,7 +223,6 @@ export class AcpChats {
         this.handlers(chatId, entry, agentId),
         earlier,
       );
-      entry.session = session;
       this.deps.saveSession?.(chatId, agentId, session.sessionId);
       if (earlier && !session.resumed)
         this.deps.append(chatId, [
@@ -237,7 +236,10 @@ export class AcpChats {
         const option = session.config.find((item) => item.id === id);
         if (option && option.current !== value) await session.setConfig(id, value).catch(() => {});
       }
+      // Only now is the agent ready, with the saved settings applied, so the picker never shows
+      // the agent's defaults for a moment first.
       entry.config = session.config;
+      entry.session = session;
       return session;
     })();
     return entry.starting;
