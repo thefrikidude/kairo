@@ -234,3 +234,23 @@ test("a chat keeps its agent session and chosen settings across a restart withou
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("agent commands are remembered per folder with an agent-wide fallback", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-agent-commands-"));
+  const path = join(root, "state.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    assert.equal(store.agentCommands("claude", "/project"), undefined);
+    store.saveAgentCommands("claude", "/project", [{ name: "deploy", description: "Ship it" }]);
+    store.saveAgentCommands("claude", "", [{ name: "compact", description: "Summarise" }]);
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    // The folder's own list wins; any other folder gets the agent-wide one; other agents get none.
+    assert.deepEqual(store.agentCommands("claude", "/project")?.[0]?.name, "deploy");
+    assert.deepEqual(store.agentCommands("claude", "/elsewhere")?.[0]?.name, "compact");
+    assert.equal(store.agentCommands("codex", "/project"), undefined);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

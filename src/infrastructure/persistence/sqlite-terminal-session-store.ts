@@ -3,7 +3,7 @@ import type { ProjectPreferences, WorkspaceOperation } from "../../domain/task-w
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import type { TaskWorkspace } from "../../domain/task-workspace.js";
-import type { ChatEvent, ChatThread } from "../../domain/chat.js";
+import type { ChatCommand, ChatEvent, ChatThread } from "../../domain/chat.js";
 import type { NativeAgentSession, TerminalSession } from "../../domain/terminal-agent.js";
 import { agentDefinition, normalizeNativeSession } from "../agents/terminal-agent-catalog.js";
 import { databasePath, ensureStateDir } from "../filesystem/platform-paths.js";
@@ -107,6 +107,17 @@ export class SqliteTerminalSessionStore {
             ALTER TABLE chat_threads ADD COLUMN acp_agent_id TEXT;
             ALTER TABLE chat_threads ADD COLUMN config_json TEXT;`);
           db.pragma("user_version = 3");
+        })();
+      }
+      if ((db.pragma("user_version", { simple: true }) as number) < 4) {
+        db.transaction(() => {
+          // Slash commands an agent offered last time, so a chat can show them before its agent
+          // has started. `directory` is empty for the agent-wide copy.
+          db.exec(`CREATE TABLE agent_commands (
+              agent_id TEXT NOT NULL, directory TEXT NOT NULL, commands_json TEXT NOT NULL,
+              updated_at INTEGER NOT NULL, PRIMARY KEY (agent_id, directory)
+            );`);
+          db.pragma("user_version = 4");
         })();
       }
       db.pragma("foreign_keys=ON");
@@ -269,6 +280,32 @@ export class SqliteTerminalSessionStore {
         createdAt: Number(row.created_at),
       })),
     };
+  }
+  /** Commands an agent offered before: those for this folder, else any it offered anywhere. */
+  agentCommands(agentId: string, directory: string): ChatCommand[] | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT commands_json FROM agent_commands WHERE agent_id=? AND directory IN (?, '') ORDER BY length(directory) DESC LIMIT 1",
+      )
+      .get(agentId, directory) as { commands_json: string } | undefined;
+    if (!row) return undefined;
+    try {
+      const value: unknown = JSON.parse(row.commands_json);
+      return Array.isArray(value) ? (value as ChatCommand[]) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  saveAgentCommands(agentId: string, directory: string, commands: ChatCommand[]): void {
+    const json = JSON.stringify(commands);
+    const save = this.db.prepare(
+      `INSERT INTO agent_commands(agent_id, directory, commands_json, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(agent_id, directory) DO UPDATE SET commands_json=excluded.commands_json, updated_at=excluded.updated_at`,
+    );
+    this.db.transaction(() => {
+      save.run(agentId, directory, json, Date.now());
+      save.run(agentId, "", json, Date.now());
+    })();
   }
   /** The agent's own session for a chat and the settings the user chose, for resuming it later. */
   chatAgentState(workspaceId: string): {

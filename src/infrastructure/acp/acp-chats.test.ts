@@ -152,6 +152,38 @@ test("the agent's slash commands are available once it has started", async () =>
   }
 });
 
+test("commands from last time show at once and are refreshed and saved once the agent starts", async () => {
+  const cache = new Map<string, { name: string; description: string }[]>();
+  cache.set("fixture", [{ name: "old", description: "From an earlier run" }]);
+  const chats = new AcpChats({
+    append: (_id, _events, agentId) => ({ agentId, events: [] }),
+    changed: () => {},
+    command: (agentId) => (agentId === "fixture" ? fixture : undefined),
+    cachedCommands: (_id, agentId) => cache.get(agentId),
+    saveCommands: (_id, agentId, _dir, commands) => cache.set(agentId, commands),
+  });
+  try {
+    chats.prepare("c1", tmpdir(), "fixture");
+    // Before the agent process has answered, the saved list is already there.
+    assert.deepEqual(
+      chats.commands("c1")?.map((command) => command.name),
+      ["old"],
+    );
+    while (chats.commands("c1")?.[0]?.name === "old")
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(
+      chats.commands("c1")?.map((command) => command.name),
+      ["compact", "review"],
+    );
+    assert.deepEqual(
+      cache.get("fixture")?.map((command) => command.name),
+      ["compact", "review"],
+    );
+  } finally {
+    chats.close();
+  }
+});
+
 test("a chosen model is applied again when the agent restarts", async () => {
   const { chats, saved, settled } = harness();
   try {

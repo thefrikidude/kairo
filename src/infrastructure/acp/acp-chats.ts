@@ -40,6 +40,8 @@ type Entry = {
   starting?: Promise<AcpSession>;
   /** The agent this conversation runs on; switching agents starts a new process. */
   agentId?: string;
+  /** The folder the agent runs in, which decides which project commands it offers. */
+  directory?: string;
   /** Settings the user picked, applied again if the agent process has to restart. */
   chosen: Record<string, string>;
   config?: ChatConfigOption[];
@@ -73,6 +75,18 @@ export class AcpChats {
       };
       saveSession?(chatId: string, agentId: string, sessionId: string): void;
       saveConfig?(chatId: string, config: Record<string, string>): void;
+      /** Commands this agent offered before, shown until its process has started. */
+      cachedCommands?(
+        chatId: string,
+        agentId: string,
+        directory: string,
+      ): ChatCommand[] | undefined;
+      saveCommands?(
+        chatId: string,
+        agentId: string,
+        directory: string,
+        commands: ChatCommand[],
+      ): void;
     },
   ) {}
 
@@ -106,9 +120,13 @@ export class AcpChats {
     return entry?.session?.config ?? entry?.config;
   }
 
-  /** The slash commands the agent offers. */
+  /** The slash commands the agent offers; the ones it offered last time until it has started. */
   commands(chatId: string): ChatCommand[] | undefined {
-    return this.entries.get(chatId)?.commands;
+    const entry = this.entries.get(chatId);
+    if (entry?.commands) return entry.commands;
+    return entry?.agentId && entry.directory
+      ? this.deps.cachedCommands?.(chatId, entry.agentId, entry.directory)
+      : undefined;
   }
 
   /** Starts the agent ahead of the first message, so its settings can be shown and changed. */
@@ -119,6 +137,9 @@ export class AcpChats {
     if (entry.live.busy || entry.session || entry.starting) return;
     if (entry.agentId && entry.agentId !== agentId) this.reset(entry);
     entry.agentId = agentId;
+    entry.directory = directory;
+    // What the agent offered last time can be shown while it starts.
+    if (this.commands(chatId)) this.changed(chatId, true);
     this.ensure(chatId, entry, command, directory, agentId).then(
       () => this.changed(chatId, true),
       () => {
@@ -244,6 +265,7 @@ export class AcpChats {
       },
       commands: (commands) => {
         entry.commands = commands;
+        if (entry.directory) this.deps.saveCommands?.(chatId, agentId, entry.directory, commands);
         this.changed(chatId, true);
       },
     };
