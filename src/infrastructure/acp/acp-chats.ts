@@ -72,7 +72,7 @@ export class AcpChats {
     const entry = this.entries.get(chatId) ?? { live: { busy: false, text: "" } };
     if (entry.live.busy) throw new Error("The agent is still replying. Stop it or wait.");
     this.entries.set(chatId, entry);
-    entry.live = { busy: true, text: "" };
+    entry.live = { busy: true, starting: !entry.session, text: "" };
     entry.stopped = false;
     this.deps.append(chatId, [{ kind: "user", text }], agentId);
     this.changed(chatId, true);
@@ -138,6 +138,8 @@ export class AcpChats {
       if (!entry.session) {
         entry.starting ??= (this.deps.start ?? AcpSession.start)(command, directory, handlers);
         entry.session = await entry.starting;
+        entry.live = { ...entry.live, starting: false };
+        this.changed(chatId, true);
       }
       if (!entry.stopped) await entry.session.prompt(text);
     } catch (error) {

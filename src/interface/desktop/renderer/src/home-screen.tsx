@@ -337,7 +337,11 @@ export function HomeScreen({
             </div>
           )}
           {thread.live?.busy && !thread.live.text && !thread.live.permission && (
-            <p className="m-0 text-sm text-muted-foreground">Working…</p>
+            <p className="m-0 text-sm text-muted-foreground">
+              {thread.live.starting
+                ? "Starting the agent. The first time can take a minute or two while it is set up…"
+                : "Working…"}
+            </p>
           )}
           {sendError && (
             <p role="alert" className="m-0 text-sm text-destructive">

@@ -44,6 +44,20 @@ test("a sent message is saved, answered by the agent and saved again", async () 
   }
 });
 
+test("a chat reports that the agent is starting until it is ready", async () => {
+  const { chats, settled } = harness();
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "ask first");
+    assert.equal(chats.live("c1")?.starting, true);
+    while (!chats.live("c1")?.permission) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(chats.live("c1")?.starting, false);
+    await chats.cancel("c1");
+    await settled();
+  } finally {
+    chats.close();
+  }
+});
+
 test("a permission request shows as live state and its answer is recorded", async () => {
   const { chats, saved, settled } = harness();
   try {

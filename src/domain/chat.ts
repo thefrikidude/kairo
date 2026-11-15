@@ -14,6 +14,8 @@ export type ChatEvent = {
 /** What an agent is doing right now and has not finished: streamed text and a pending question. */
 export type ChatLive = {
   busy: boolean;
+  /** The agent process is still starting, which can take minutes the first time. */
+  starting?: boolean;
   text: string;
   permission?: { id: string; title: string; options: { id: string; name: string; kind: string }[] };
 };

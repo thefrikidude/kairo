@@ -6,7 +6,7 @@ import type {
   ProjectPreferences,
   WorkspaceSelection,
 } from "../../shared/api.js";
-import { Check, ChevronDown, Folder, FolderOpen } from "lucide-react";
+import { Check, ChevronDown, Folder, FolderOpen, Laptop } from "lucide-react";
 import { ModalFrame } from "./chrome.js";
 import { Button } from "./components/ui/button.js";
 import { Dialog, DialogContent } from "./components/ui/dialog.js";
@@ -45,6 +45,8 @@ export function WorkspaceDialog({
   close(): void;
 }): React.JSX.Element {
   const [project, setProject] = useState(initialProject);
+  // A chat on this computer, outside any project: no folder, branch or task name to choose.
+  const [noProject, setNoProject] = useState(false);
   const projects = [
     ...new Set(
       state.workspaces
@@ -104,6 +106,18 @@ export function WorkspaceDialog({
   const create = async () => {
     setPending(true);
     setError("");
+    if (noProject) {
+      try {
+        // The chat view picks the agent; choosing one here would open a terminal instead.
+        apply(await window.kairo.createChat());
+        close();
+      } catch (error) {
+        setError(errorText(error));
+      } finally {
+        setPending(false);
+      }
+      return;
+    }
     const selection: WorkspaceSelection =
       mode === "worktree"
         ? { kind: mode, branch, baseRef: base }
@@ -169,9 +183,19 @@ export function WorkspaceDialog({
                   title={project || undefined}
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <Folder className="size-4 shrink-0 text-muted-foreground" />
-                    <span className={cn("truncate", !project && "text-muted-foreground")}>
-                      {project ? projectName(project) : "Choose a project"}
+                    {noProject ? (
+                      <Laptop className="size-4 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <Folder className="size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <span
+                      className={cn("truncate", !project && !noProject && "text-muted-foreground")}
+                    >
+                      {noProject
+                        ? "No project (this computer)"
+                        : project
+                          ? projectName(project)
+                          : "Choose a project"}
                     </span>
                   </span>
                   <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
@@ -181,18 +205,40 @@ export function WorkspaceDialog({
                 align="start"
                 className="w-[var(--radix-dropdown-menu-trigger-width)]"
               >
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setNoProject(true);
+                    setProject("");
+                  }}
+                >
+                  <Laptop className="mr-2 size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">No project (this computer)</span>
+                  {noProject && <Check className="size-4 text-muted-foreground" />}
+                </DropdownMenuItem>
+                {choices.length > 0 && <DropdownMenuSeparator />}
                 {choices.map((path) => (
-                  <DropdownMenuItem key={path} onSelect={() => setProject(path)} title={path}>
+                  <DropdownMenuItem
+                    key={path}
+                    onSelect={() => {
+                      setNoProject(false);
+                      setProject(path);
+                    }}
+                    title={path}
+                  >
                     <Folder className="mr-2 size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate">{projectName(path)}</span>
-                    {path === project && <Check className="size-4 text-muted-foreground" />}
+                    {!noProject && path === project && (
+                      <Check className="size-4 text-muted-foreground" />
+                    )}
                   </DropdownMenuItem>
                 ))}
                 {choices.length > 0 && <DropdownMenuSeparator />}
                 <DropdownMenuItem
                   onSelect={() =>
                     void window.kairo.pickWorkspace().then((path) => {
-                      if (path) setProject(path);
+                      if (!path) return;
+                      setNoProject(false);
+                      setProject(path);
                     })
                   }
                 >
@@ -207,37 +253,41 @@ export function WorkspaceDialog({
               </span>
             )}
           </div>
-          <label className={field}>
-            Task name
-            <Input
-              autoFocus={!!initialProject}
-              aria-label="Workspace name"
-              className="h-10"
-              maxLength={200}
-              placeholder="What are you working on?"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-          </label>
-          <label className={field}>
-            Agent
-            <NativeSelect
-              aria-label="Workspace agent"
-              className="h-10"
-              value={agent}
-              onChange={(e) => setAgent(e.target.value)}
-            >
-              <option value="">Chat (choose the agent in the chat)</option>
-              {state.agents
-                .filter((a) => a.installed)
-                .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-            </NativeSelect>
-          </label>
+          {!noProject && (
+            <label className={field}>
+              Task name
+              <Input
+                autoFocus={!!initialProject}
+                aria-label="Workspace name"
+                className="h-10"
+                maxLength={200}
+                placeholder="What are you working on?"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                required
+              />
+            </label>
+          )}
+          {!noProject && (
+            <label className={field}>
+              Agent
+              <NativeSelect
+                aria-label="Workspace agent"
+                className="h-10"
+                value={agent}
+                onChange={(e) => setAgent(e.target.value)}
+              >
+                <option value="">Chat (choose the agent in the chat)</option>
+                {state.agents
+                  .filter((a) => a.installed)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </NativeSelect>
+            </label>
+          )}
           {askEnv && (
             <label className="inline-check">
               <input
@@ -250,89 +300,91 @@ export function WorkspaceDialog({
               missing)
             </label>
           )}
-          <details className="advanced-options">
-            <summary>Advanced</summary>
-            <label className="settings-field">
-              Workspace
-              <NativeSelect
-                aria-label="Workspace mode"
-                value={mode}
-                onChange={(e) => setMode(e.target.value as typeof mode)}
-              >
-                <option value="folder">Project folder (shared)</option>
-                {refs?.git && (
-                  <>
-                    <option value="worktree">New isolated worktree</option>
-                    <option value="existing">Existing worktree</option>
-                  </>
-                )}
-              </NativeSelect>
-            </label>
-            {mode === "worktree" && (
-              <>
-                <label className="settings-field">
-                  Starting branch or commit
-                  <Input
-                    aria-label="Starting ref"
-                    list="workspace-refs"
-                    value={base}
-                    onChange={(e) => setBase(e.target.value)}
-                  />
-                  <datalist id="workspace-refs">
-                    {refs?.refs.map((ref) => (
-                      <option key={ref} value={ref} />
-                    ))}
-                  </datalist>
-                </label>
-                <p className="empty-small">
-                  Project default: {refs?.defaultRef || "unavailable"}. Uses committed files.
-                </p>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    setLoading(true);
-                    void window.kairo
-                      .projectRefs(project, true)
-                      .then(setRefs)
-                      .catch((e) => setError(errorText(e)))
-                      .finally(() => setLoading(false));
-                  }}
-                >
-                  Fetch latest remote branches
-                </Button>
-                <label className="settings-field">
-                  Branch name (optional)
-                  <Input
-                    aria-label="Branch override"
-                    value={branch}
-                    placeholder={`kairo/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "task"}-…`}
-                    onChange={(e) => setBranch(e.target.value)}
-                  />
-                </label>
-              </>
-            )}
-            {mode === "existing" && (
+          {!noProject && (
+            <details className="advanced-options">
+              <summary>Advanced</summary>
               <label className="settings-field">
-                Existing worktree
+                Workspace
                 <NativeSelect
-                  aria-label="Existing worktree"
-                  value={existing}
-                  onChange={(e) => setExisting(e.target.value)}
+                  aria-label="Workspace mode"
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value as typeof mode)}
                 >
-                  {trees
-                    .filter((t) => !t.prunable)
-                    .map((t) => (
-                      <option key={t.directory} value={t.directory}>
-                        {t.branch ?? "Detached"} · {t.directory}
-                      </option>
-                    ))}
+                  <option value="folder">Project folder (shared)</option>
+                  {refs?.git && (
+                    <>
+                      <option value="worktree">New isolated worktree</option>
+                      <option value="existing">Existing worktree</option>
+                    </>
+                  )}
                 </NativeSelect>
               </label>
-            )}
-          </details>
+              {mode === "worktree" && (
+                <>
+                  <label className="settings-field">
+                    Starting branch or commit
+                    <Input
+                      aria-label="Starting ref"
+                      list="workspace-refs"
+                      value={base}
+                      onChange={(e) => setBase(e.target.value)}
+                    />
+                    <datalist id="workspace-refs">
+                      {refs?.refs.map((ref) => (
+                        <option key={ref} value={ref} />
+                      ))}
+                    </datalist>
+                  </label>
+                  <p className="empty-small">
+                    Project default: {refs?.defaultRef || "unavailable"}. Uses committed files.
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setLoading(true);
+                      void window.kairo
+                        .projectRefs(project, true)
+                        .then(setRefs)
+                        .catch((e) => setError(errorText(e)))
+                        .finally(() => setLoading(false));
+                    }}
+                  >
+                    Fetch latest remote branches
+                  </Button>
+                  <label className="settings-field">
+                    Branch name (optional)
+                    <Input
+                      aria-label="Branch override"
+                      value={branch}
+                      placeholder={`kairo/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "task"}-…`}
+                      onChange={(e) => setBranch(e.target.value)}
+                    />
+                  </label>
+                </>
+              )}
+              {mode === "existing" && (
+                <label className="settings-field">
+                  Existing worktree
+                  <NativeSelect
+                    aria-label="Existing worktree"
+                    value={existing}
+                    onChange={(e) => setExisting(e.target.value)}
+                  >
+                    {trees
+                      .filter((t) => !t.prunable)
+                      .map((t) => (
+                        <option key={t.directory} value={t.directory}>
+                          {t.branch ?? "Detached"} · {t.directory}
+                        </option>
+                      ))}
+                  </NativeSelect>
+                </label>
+              )}
+            </details>
+          )}
           {error && (
             <p className="file-error" role="alert">
               {error}
@@ -345,10 +397,12 @@ export function WorkspaceDialog({
             <Button
               className="primary"
               disabled={
-                pending || loading || !refs || !name.trim() || (mode === "worktree" && !base.trim())
+                pending ||
+                (!noProject &&
+                  (loading || !refs || !name.trim() || (mode === "worktree" && !base.trim())))
               }
             >
-              {pending ? "Creating…" : "Create workspace"}
+              {pending ? "Creating…" : noProject ? "Start chat" : "Create workspace"}
             </Button>
           </div>
         </form>
