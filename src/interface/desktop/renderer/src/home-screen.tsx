@@ -147,7 +147,9 @@ export function HomeScreen({
   }, [chatId, agent?.id]);
   // Typing "/" at the start offers the agent's slash commands; picking one fills it in.
   const [menuClosed, setMenuClosed] = useState(false);
-  useEffect(() => setMenuClosed(false), [text]);
+  useEffect(() => {
+    setMenuClosed(false);
+  }, [text]);
   const slash = /^\/(\S*)$/.exec(text);
   const commandItems =
     chatId && slash && !menuClosed

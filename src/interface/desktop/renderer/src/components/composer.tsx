@@ -48,9 +48,15 @@ export function Composer({
   const items = menu?.items ?? [];
   const first = items[0]?.id;
   // A new list starts at its first entry.
-  React.useEffect(() => setIndex(0), [first, items.length]);
+  React.useEffect(() => {
+    setIndex(0);
+  }, [first, items.length]);
   const active = React.useRef<HTMLButtonElement>(null);
-  React.useEffect(() => active.current?.scrollIntoView?.({ block: "nearest" }), [index]);
+  React.useEffect(() => {
+    // Not returned: newer Chromium's scrollIntoView returns a promise, and an effect's return value
+    // is treated as its cleanup function, which made React throw and blank the whole window.
+    active.current?.scrollIntoView?.({ block: "nearest" });
+  }, [index]);
   return (
     <form
       className={cn(
