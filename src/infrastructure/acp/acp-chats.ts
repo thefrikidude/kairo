@@ -23,6 +23,8 @@ type Entry = {
   chosen: Record<string, string>;
   config?: ChatConfigOption[];
   commands?: ChatCommand[];
+  /** Set when the saved conversation could not be resumed; reported when a message is sent. */
+  lostContext?: string;
   live: ChatLive;
   /** Stop was pressed before the agent was ready to receive the message. */
   stopped?: boolean;
@@ -260,15 +262,10 @@ export class AcpChats {
         this.handlers(chatId, entry, agentId),
         earlier,
       );
-      this.deps.saveSession?.(chatId, agentId, session.sessionId);
-      if (earlier && !session.resumed)
-        this.deps.append(chatId, [
-          {
-            kind: "notice",
-            text: "Kairo could not pick up this chat's earlier conversation, so the agent starts without remembering it.",
-            agentId,
-          },
-        ]);
+      // The saved id is kept until this conversation has a message in it: an agent cannot resume a
+      // conversation that was never started, so saving an empty one would lose the real one.
+      entry.lostContext =
+        earlier && !session.resumed ? (session.resumeProblem ?? "no reason given") : undefined;
       for (const [id, value] of Object.entries(entry.chosen)) {
         const option = session.config.find((item) => item.id === id);
         if (option && option.current !== value) await session.setConfig(id, value).catch(() => {});
@@ -328,7 +325,24 @@ export class AcpChats {
       const session = await this.ensure(chatId, entry, command, directory, agentId);
       entry.live = { ...entry.live, starting: false };
       this.changed(chatId, true);
-      if (!entry.stopped) await session.prompt(text);
+      if (entry.lostContext !== undefined) {
+        this.deps.append(chatId, [
+          {
+            kind: "notice",
+            text: `Kairo could not pick up this chat's earlier conversation, so the agent starts without remembering it (${entry.lostContext}).`,
+            agentId,
+          },
+        ]);
+        entry.lostContext = undefined;
+      }
+      if (!entry.stopped) {
+        try {
+          await session.prompt(text);
+        } finally {
+          // Now the conversation exists, so this is the one to resume next time.
+          this.deps.saveSession?.(chatId, agentId, session.sessionId);
+        }
+      }
     } catch (error) {
       // The agent process may be dead or confused; the next message starts a fresh one.
       this.reset(entry);

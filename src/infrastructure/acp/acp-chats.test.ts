@@ -233,6 +233,10 @@ test("after a restart the chat resumes its session and keeps the chosen model", 
     before.chats.prepare("c1", tmpdir(), "fixture");
     while (!before.chats.config("c1")) await new Promise((resolve) => setTimeout(resolve, 10));
     await before.chats.setConfig("c1", "model", "smart");
+    // Only a conversation with a message in it is saved for resuming.
+    assert.equal(memory.sessionId, undefined);
+    await before.chats.send("c1", tmpdir(), "fixture", "hello");
+    await before.settled();
   } finally {
     before.chats.close();
   }
@@ -249,6 +253,39 @@ test("after a restart the chat resumes its session and keeps the chosen model", 
     assert.equal(after.saved.at(-1)?.text, "Resumed: yes");
   } finally {
     after.chats.close();
+  }
+});
+
+test("opening a chat neither reports nor overwrites a conversation that cannot be resumed", async () => {
+  const memory: { sessionId?: string; config: Record<string, string> } = {
+    sessionId: "gone-9",
+    config: {},
+  };
+  const { chats, saved } = harness(memory);
+  try {
+    chats.prepare("c1", tmpdir(), "fixture");
+    while (!chats.config("c1")) await new Promise((resolve) => setTimeout(resolve, 10));
+    // Nothing was sent, so there is nothing to warn about and the saved id stays as it was.
+    assert.deepEqual(saved, []);
+    assert.equal(memory.sessionId, "gone-9");
+  } finally {
+    chats.close();
+  }
+});
+
+test("a chat whose session is gone says so when a message is sent, then saves the new conversation", async () => {
+  const memory: { sessionId?: string; config: Record<string, string> } = {
+    sessionId: "gone-9",
+    config: {},
+  };
+  const { chats, saved, settled } = harness(memory);
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "resumed?");
+    await settled();
+    assert.match(saved.find((event) => event.kind === "notice")?.text ?? "", /Session not found/);
+    assert.notEqual(memory.sessionId, "gone-9");
+  } finally {
+    chats.close();
   }
 });
 

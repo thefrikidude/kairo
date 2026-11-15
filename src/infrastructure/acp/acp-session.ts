@@ -84,6 +84,8 @@ export class AcpSession {
     private readonly live: Live & { sessionId: string },
     /** True when an earlier conversation was picked up again rather than started anew. */
     readonly resumed: boolean,
+    /** Why an earlier conversation could not be picked up, when one was asked for. */
+    readonly resumeProblem: string | undefined,
     private readonly pending: Map<string, (outcome: RequestPermissionOutcome) => void>,
     private readonly guard: <T>(work: Promise<T>) => Promise<T>,
     private readonly handlers: AcpHandlers,
@@ -216,7 +218,10 @@ export class AcpSession {
       );
       const capabilities = init.agentCapabilities;
       let sessionId: string | undefined;
+      let resumeProblem: string | undefined;
       let options: SessionConfigOption[] | null | undefined;
+      if (resume && !(capabilities?.sessionCapabilities?.resume || capabilities?.loadSession))
+        resumeProblem = "this agent cannot resume conversations";
       if (resume && (capabilities?.sessionCapabilities?.resume || capabilities?.loadSession)) {
         try {
           live.sessionId = resume;
@@ -245,6 +250,7 @@ export class AcpSession {
         } catch (error) {
           // The agent no longer has that conversation: start a new one instead.
           if (!(error instanceof RequestError) || error.code === AUTH_REQUIRED) throw error;
+          resumeProblem = error.message;
           live.sessionId = undefined;
         } finally {
           live.replaying = false;
@@ -265,6 +271,7 @@ export class AcpSession {
         connection,
         live as Live & { sessionId: string },
         resumed,
+        resumeProblem,
         pending,
         guard,
         handlers,
