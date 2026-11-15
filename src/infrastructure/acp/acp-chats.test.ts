@@ -9,10 +9,13 @@ const fixture = {
   args: [fileURLToPath(new URL("./fixture-agent.js", import.meta.url))],
 };
 
-function harness() {
+function harness(memory: { sessionId?: string; config: Record<string, string> } = { config: {} }) {
   const saved: { kind: string; text: string }[] = [];
   const changes: string[] = [];
   const chats = new AcpChats({
+    loadState: () => ({ agentId: "fixture", ...memory }),
+    saveSession: (_id, _agent, sessionId) => (memory.sessionId = sessionId),
+    saveConfig: (_id, config) => (memory.config = { ...config }),
     append: (_id, events, agentId) => {
       saved.push(...events.map((event) => ({ kind: event.kind, text: event.text })));
       return { agentId, events: [] };
@@ -161,6 +164,47 @@ test("a chosen model is applied again when the agent restarts", async () => {
     await chats.send("c1", tmpdir(), "fixture", "which model");
     await settled();
     assert.equal(saved.at(-1)?.text, "Model: smart");
+  } finally {
+    chats.close();
+  }
+});
+
+test("after a restart the chat resumes its session and keeps the chosen model", async () => {
+  const memory: { sessionId?: string; config: Record<string, string> } = { config: {} };
+  const before = harness(memory);
+  try {
+    before.chats.prepare("c1", tmpdir(), "fixture");
+    while (!before.chats.config("c1")) await new Promise((resolve) => setTimeout(resolve, 10));
+    await before.chats.setConfig("c1", "model", "smart");
+  } finally {
+    before.chats.close();
+  }
+  assert.ok(memory.sessionId);
+  assert.deepEqual(memory.config, { model: "smart" });
+  // A new manager and a new agent process, as after quitting and reopening Kairo.
+  const after = harness(memory);
+  try {
+    after.chats.prepare("c1", tmpdir(), "fixture");
+    while (!after.chats.config("c1")) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(after.chats.config("c1")?.[0]?.current, "smart");
+    await after.chats.send("c1", tmpdir(), "fixture", "resumed?");
+    await after.settled();
+    assert.equal(after.saved.at(-1)?.text, "Resumed: yes");
+  } finally {
+    after.chats.close();
+  }
+});
+
+test("a chat whose session is gone says so and starts fresh", async () => {
+  const { chats, saved, settled } = harness({ sessionId: "gone-9", config: {} });
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "resumed?");
+    await settled();
+    assert.equal(
+      saved.find((event) => event.kind === "notice")?.text.includes("earlier conversation"),
+      true,
+    );
+    assert.equal(saved.at(-1)?.text, "Resumed: no");
   } finally {
     chats.close();
   }

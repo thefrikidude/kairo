@@ -7,7 +7,6 @@ import {
   client,
   methods,
   ndJsonStream,
-  type ActiveSession,
   type ClientConnection,
   type RequestPermissionOutcome,
   type AvailableCommand,
@@ -68,37 +67,61 @@ export function chatConfig(options: SessionConfigOption[] | null | undefined): C
   });
 }
 
+/** Where a conversation stands while updates arrive; shared with the notification handler. */
+type Live = {
+  sessionId?: string;
+  /** `session/load` replays the old conversation as updates, which Kairo already has. */
+  replaying: boolean;
+  buffer: string;
+  options: ChatConfigOption[];
+};
+
 /** One agent process and its ACP conversation. */
 export class AcpSession {
   private constructor(
     private readonly child: ReturnType<typeof spawn>,
     private readonly connection: ClientConnection,
-    private readonly active: ActiveSession,
+    private readonly live: Live & { sessionId: string },
+    /** True when an earlier conversation was picked up again rather than started anew. */
+    readonly resumed: boolean,
     private readonly pending: Map<string, (outcome: RequestPermissionOutcome) => void>,
     private readonly guard: <T>(work: Promise<T>) => Promise<T>,
     private readonly handlers: AcpHandlers,
-    private options: ChatConfigOption[],
   ) {}
+
+  /** The agent's own id for this conversation; keep it to resume the conversation later. */
+  get sessionId(): string {
+    return this.live.sessionId;
+  }
 
   /** The agent's settings, as last reported. */
   get config(): ChatConfigOption[] {
-    return this.options;
+    return this.live.options;
   }
 
   /** Changes one setting, for example the model, and returns the settings as they now are. */
   async setConfig(configId: string, value: string): Promise<ChatConfigOption[]> {
     const response = await this.guard(
       this.connection.agent.request(methods.agent.session.setConfigOption, {
-        sessionId: this.active.sessionId,
+        sessionId: this.live.sessionId,
         configId,
         value,
       }),
     );
-    this.options = chatConfig(response.configOptions);
-    return this.options;
+    this.live.options = chatConfig(response.configOptions);
+    return this.live.options;
   }
 
-  static async start(command: AcpCommand, cwd: string, handlers: AcpHandlers): Promise<AcpSession> {
+  /**
+   * Starts the agent. With `resume` (the id from an earlier run) it picks that conversation up
+   * again when the agent supports it, and quietly starts a new one when it cannot.
+   */
+  static async start(
+    command: AcpCommand,
+    cwd: string,
+    handlers: AcpHandlers,
+    resume?: string,
+  ): Promise<AcpSession> {
     const child = spawn(command.command, command.args, {
       cwd,
       env: { ...process.env, ...command.env },
@@ -123,6 +146,11 @@ export class AcpSession {
         throw friendly(error);
       });
 
+    const live: Live = { replaying: false, buffer: "", options: [] };
+    const flush = () => {
+      if (live.buffer) handlers.item("agent", live.buffer);
+      live.buffer = "";
+    };
     const pending = new Map<string, (outcome: RequestPermissionOutcome) => void>();
     const app = client({ name: "kairo" }).onRequest(
       methods.client.session.requestPermission,
@@ -145,8 +173,30 @@ export class AcpSession {
         }),
     );
     app.onNotification(methods.client.session.update, ({ params }) => {
-      if (params.update.sessionUpdate === "available_commands_update")
-        handlers.commands?.(chatCommands(params.update.availableCommands));
+      // Updates arrive in order and these handlers do not wait, so the reply is built in order.
+      if (live.sessionId && params.sessionId !== live.sessionId) return;
+      const update = params.update;
+      switch (update.sessionUpdate) {
+        case "available_commands_update":
+          handlers.commands?.(chatCommands(update.availableCommands));
+          break;
+        case "config_option_update":
+          live.options = chatConfig(update.configOptions);
+          handlers.config?.(live.options);
+          break;
+        case "agent_message_chunk":
+          if (!live.replaying && update.content.type === "text") {
+            live.buffer += update.content.text;
+            handlers.delta(update.content.text);
+          }
+          break;
+        case "tool_call":
+          if (!live.replaying) {
+            flush();
+            handlers.item("tool_call", update.title);
+          }
+          break;
+      }
     });
     const connection = app.connect(
       ndJsonStream(
@@ -156,7 +206,7 @@ export class AcpSession {
       ),
     );
     try {
-      await guard(
+      const init = await guard(
         connection.agent.request(methods.agent.initialize, {
           protocolVersion: PROTOCOL_VERSION,
           // No file-system or terminal capabilities: the agent uses its own tools in its own cwd.
@@ -164,15 +214,60 @@ export class AcpSession {
           clientInfo: { name: "kairo", version: "0.1.0" },
         }),
       );
-      const active = await guard(connection.agent.buildSession(cwd).start());
+      const capabilities = init.agentCapabilities;
+      let sessionId: string | undefined;
+      let options: SessionConfigOption[] | null | undefined;
+      if (resume && (capabilities?.sessionCapabilities?.resume || capabilities?.loadSession)) {
+        try {
+          live.sessionId = resume;
+          if (capabilities.sessionCapabilities?.resume) {
+            options = (
+              await guard(
+                connection.agent.request(methods.agent.session.resume, {
+                  sessionId: resume,
+                  cwd,
+                }),
+              )
+            ).configOptions;
+          } else {
+            live.replaying = true;
+            options = (
+              await guard(
+                connection.agent.request(methods.agent.session.load, {
+                  sessionId: resume,
+                  cwd,
+                  mcpServers: [],
+                }),
+              )
+            ).configOptions;
+          }
+          sessionId = resume;
+        } catch (error) {
+          // The agent no longer has that conversation: start a new one instead.
+          if (!(error instanceof RequestError) || error.code === AUTH_REQUIRED) throw error;
+          live.sessionId = undefined;
+        } finally {
+          live.replaying = false;
+        }
+      }
+      const resumed = !!sessionId;
+      if (!sessionId) {
+        const created = await guard(
+          connection.agent.request(methods.agent.session.new, { cwd, mcpServers: [] }),
+        );
+        sessionId = created.sessionId;
+        options = created.configOptions;
+      }
+      live.sessionId = sessionId;
+      live.options = chatConfig(options);
       return new AcpSession(
         child,
         connection,
-        active,
+        live as Live & { sessionId: string },
+        resumed,
         pending,
         guard,
         handlers,
-        chatConfig(active.newSessionResponse.configOptions),
       );
     } catch (error) {
       connection.close();
@@ -183,38 +278,17 @@ export class AcpSession {
 
   /** Sends one user message and resolves with why the agent stopped, once its reply is complete. */
   async prompt(text: string): Promise<string> {
-    let buffer = "";
-    const flush = () => {
-      if (buffer) this.handlers.item("agent", buffer);
-      buffer = "";
-    };
-    const turn = this.active.prompt(text);
-    // A rejected prompt never reaches the update queue, so watch it separately.
-    const failed = turn.then(
-      () => new Promise<never>(() => {}),
-      (error: unknown) => Promise.reject(error),
+    this.live.buffer = "";
+    const response = await this.guard(
+      this.connection.agent.request(methods.agent.session.prompt, {
+        sessionId: this.live.sessionId,
+        prompt: [{ type: "text", text }],
+      }),
     );
-    failed.catch(() => {});
-    for (;;) {
-      const message = await this.guard(Promise.race([this.active.nextUpdate(), failed]));
-      if (message.kind === "stop") {
-        flush();
-        return message.stopReason;
-      }
-      const update = message.update;
-      if (update.sessionUpdate === "agent_message_chunk") {
-        if (update.content.type === "text") {
-          buffer += update.content.text;
-          this.handlers.delta(update.content.text);
-        }
-      } else if (update.sessionUpdate === "config_option_update") {
-        this.options = chatConfig(update.configOptions);
-        this.handlers.config?.(this.options);
-      } else if (update.sessionUpdate === "tool_call") {
-        flush();
-        this.handlers.item("tool_call", update.title);
-      }
-    }
+    // The reply's last update arrives before this response, so the text is complete here.
+    if (this.live.buffer) this.handlers.item("agent", this.live.buffer);
+    this.live.buffer = "";
+    return response.stopReason;
   }
 
   /** Answers a pending permission request; with no option the request counts as cancelled. */
@@ -228,7 +302,7 @@ export class AcpSession {
   async cancel(): Promise<void> {
     for (const id of [...this.pending.keys()]) this.answer(id);
     await this.connection.agent
-      .notify(methods.agent.session.cancel, { sessionId: this.active.sessionId })
+      .notify(methods.agent.session.cancel, { sessionId: this.live.sessionId })
       .catch(() => {});
   }
 

@@ -1,7 +1,7 @@
 /**
  * A tiny ACP agent for tests and the verify harness, so no real agent or provider is needed.
  * It echoes each prompt back. A prompt starting with "ask" requests permission first, and one
- * starting with "fail" returns an error. It offers a "model" setting; "which model" reports it.
+ * starting with "fail" returns an error. It offers a "model" setting; "which model" reports it, and "resumed" says whether the session was resumed.
  */
 import { Readable, Writable } from "node:stream";
 import {
@@ -13,6 +13,7 @@ import {
 } from "@agentclientprotocol/sdk";
 
 let counter = 0;
+const resumedIds = new Set<string>();
 let model = "fast";
 const configOptions = () => [
   {
@@ -31,7 +32,7 @@ const configOptions = () => [
 agent({ name: "kairo-fixture-agent" })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: PROTOCOL_VERSION,
-    agentCapabilities: {},
+    agentCapabilities: { sessionCapabilities: { resume: {} } },
   }))
   .onRequest(methods.agent.session.new, async ({ client }) => {
     const sessionId = `fixture-${++counter}`;
@@ -49,6 +50,12 @@ agent({ name: "kairo-fixture-agent" })
       });
     }, 20);
     return { sessionId, configOptions: configOptions() };
+  })
+  .onRequest(methods.agent.session.resume, ({ params }) => {
+    // Ids starting with "gone-" model a conversation the agent no longer has.
+    if (params.sessionId.startsWith("gone-")) throw new RequestError(-32002, "Session not found.");
+    resumedIds.add(params.sessionId);
+    return { configOptions: configOptions() };
   })
   .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
     if (params.configId === "model" && typeof params.value === "string") model = params.value;
@@ -85,6 +92,10 @@ agent({ name: "kairo-fixture-agent" })
       const allowed =
         response.outcome.outcome === "selected" && response.outcome.optionId === "allow";
       await say(allowed ? "Done." : "Understood, I did not write it.");
+      return { stopReason: "end_turn" };
+    }
+    if (text.startsWith("resumed")) {
+      await say(`Resumed: ${resumedIds.has(params.sessionId) ? "yes" : "no"}`);
       return { stopReason: "end_turn" };
     }
     if (text.startsWith("which model")) {

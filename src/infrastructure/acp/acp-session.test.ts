@@ -108,3 +108,33 @@ test("the agent's model setting can be read and changed", async () => {
     session.close();
   }
 });
+
+test("a conversation can be resumed by its session id", async () => {
+  const { log, handlers } = record();
+  const first = await AcpSession.start(fixture, tmpdir(), handlers);
+  const id = first.sessionId;
+  assert.equal(first.resumed, false);
+  first.close();
+  const second = await AcpSession.start(fixture, tmpdir(), handlers, id);
+  try {
+    assert.equal(second.resumed, true);
+    assert.equal(second.sessionId, id);
+    await second.prompt("resumed?");
+    assert.deepEqual(log.items.at(-1), ["agent", "Resumed: yes"]);
+  } finally {
+    second.close();
+  }
+});
+
+test("a conversation the agent no longer has starts a new one", async () => {
+  const { log, handlers } = record();
+  const session = await AcpSession.start(fixture, tmpdir(), handlers, "gone-1");
+  try {
+    assert.equal(session.resumed, false);
+    assert.notEqual(session.sessionId, "gone-1");
+    await session.prompt("resumed?");
+    assert.deepEqual(log.items.at(-1), ["agent", "Resumed: no"]);
+  } finally {
+    session.close();
+  }
+});

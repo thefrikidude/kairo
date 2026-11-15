@@ -65,6 +65,14 @@ export class AcpChats {
       changed(chatId: string): void;
       command(agentId: string): AcpCommand | undefined;
       start?: typeof AcpSession.start;
+      /** What was saved about this chat's agent: its session id and the settings the user chose. */
+      loadState?(chatId: string): {
+        agentId?: string;
+        sessionId?: string;
+        config: Record<string, string>;
+      };
+      saveSession?(chatId: string, agentId: string, sessionId: string): void;
+      saveConfig?(chatId: string, config: Record<string, string>): void;
     },
   ) {}
 
@@ -126,6 +134,7 @@ export class AcpChats {
     if (entry.live.busy) throw new Error("Wait for the agent to finish replying first.");
     entry.config = await entry.session.setConfig(configId, value);
     entry.chosen[configId] = value;
+    this.deps.saveConfig?.(chatId, entry.chosen);
     this.changed(chatId, true);
   }
 
@@ -158,7 +167,10 @@ export class AcpChats {
   private entry(chatId: string): Entry {
     let entry = this.entries.get(chatId);
     if (!entry) {
-      entry = { chosen: {}, live: { busy: false, text: "" } };
+      entry = {
+        chosen: { ...this.deps.loadState?.(chatId).config },
+        live: { busy: false, text: "" },
+      };
       this.entries.set(chatId, entry);
     }
     return entry;
@@ -182,12 +194,24 @@ export class AcpChats {
   ): Promise<AcpSession> {
     if (entry.session) return Promise.resolve(entry.session);
     entry.starting ??= (async () => {
+      const saved = this.deps.loadState?.(chatId);
+      const earlier = saved?.agentId === agentId ? saved.sessionId : undefined;
       const session = await (this.deps.start ?? AcpSession.start)(
         command,
         directory,
         this.handlers(chatId, entry, agentId),
+        earlier,
       );
       entry.session = session;
+      this.deps.saveSession?.(chatId, agentId, session.sessionId);
+      if (earlier && !session.resumed)
+        this.deps.append(chatId, [
+          {
+            kind: "notice",
+            text: "Kairo could not pick up this chat's earlier conversation, so the agent starts without remembering it.",
+            agentId,
+          },
+        ]);
       for (const [id, value] of Object.entries(entry.chosen)) {
         const option = session.config.find((item) => item.id === id);
         if (option && option.current !== value) await session.setConfig(id, value).catch(() => {});

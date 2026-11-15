@@ -111,6 +111,9 @@ export async function createTerminalDesktopRuntime(
     new AcpChats({
       append: (id, events, agentId) => store.appendChat(id, events, agentId),
       changed: (id) => emit("chat:changed", id),
+      loadState: (id) => store.chatAgentState(id),
+      saveSession: (id, agentId, sessionId) => store.saveChatAgentSession(id, agentId, sessionId),
+      saveConfig: (id, config) => store.saveChatConfig(id, config),
       command: (agentId) => acpCommand(agentId, agentPath, claudePath),
     });
   const terminals = options.terminals ?? new WorkspaceTerminals(emit);

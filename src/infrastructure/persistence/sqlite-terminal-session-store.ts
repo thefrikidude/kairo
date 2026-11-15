@@ -99,6 +99,16 @@ export class SqliteTerminalSessionStore {
           db.pragma("user_version = 2");
         })();
       }
+      if ((db.pragma("user_version", { simple: true }) as number) < 3) {
+        db.transaction(() => {
+          // What an agent needs to carry on a chat after a restart: its own session id, and the
+          // settings (model and so on) the user picked.
+          db.exec(`ALTER TABLE chat_threads ADD COLUMN acp_session_id TEXT;
+            ALTER TABLE chat_threads ADD COLUMN acp_agent_id TEXT;
+            ALTER TABLE chat_threads ADD COLUMN config_json TEXT;`);
+          db.pragma("user_version = 3");
+        })();
+      }
       db.pragma("foreign_keys=ON");
       return new SqliteTerminalSessionStore(db);
     } catch (error) {
@@ -259,6 +269,53 @@ export class SqliteTerminalSessionStore {
         createdAt: Number(row.created_at),
       })),
     };
+  }
+  /** The agent's own session for a chat and the settings the user chose, for resuming it later. */
+  chatAgentState(workspaceId: string): {
+    agentId?: string;
+    sessionId?: string;
+    config: Record<string, string>;
+  } {
+    const row = this.db
+      .prepare(
+        "SELECT acp_agent_id, acp_session_id, config_json FROM chat_threads WHERE workspace_id=?",
+      )
+      .get(workspaceId) as
+      | { acp_agent_id: string | null; acp_session_id: string | null; config_json: string | null }
+      | undefined;
+    let config: Record<string, string> = {};
+    try {
+      const value: unknown = JSON.parse(row?.config_json ?? "{}");
+      if (value && typeof value === "object")
+        config = Object.fromEntries(
+          Object.entries(value).filter(([, item]) => typeof item === "string"),
+        ) as Record<string, string>;
+    } catch {
+      /* unreadable settings are treated as none */
+    }
+    return {
+      agentId: row?.acp_agent_id ?? undefined,
+      sessionId: row?.acp_session_id ?? undefined,
+      config,
+    };
+  }
+  saveChatAgentSession(workspaceId: string, agentId: string, sessionId: string | undefined): void {
+    if (!this.workspace(workspaceId)) return;
+    this.db
+      .prepare(
+        `INSERT INTO chat_threads(workspace_id, acp_agent_id, acp_session_id) VALUES (?, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET acp_agent_id=excluded.acp_agent_id, acp_session_id=excluded.acp_session_id`,
+      )
+      .run(workspaceId, agentId, sessionId ?? null);
+  }
+  saveChatConfig(workspaceId: string, config: Record<string, string>): void {
+    if (!this.workspace(workspaceId)) return;
+    this.db
+      .prepare(
+        `INSERT INTO chat_threads(workspace_id, config_json) VALUES (?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET config_json=excluded.config_json`,
+      )
+      .run(workspaceId, JSON.stringify(config));
   }
   /** Adds events at the end of a chat and optionally records which agent is selected. */
   appendChat(

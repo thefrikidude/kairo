@@ -193,3 +193,44 @@ test("chat history is ordered, keeps the selected agent, imports older threads o
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a chat keeps its agent session and chosen settings across a restart without touching its history", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-chat-agent-state-"));
+  const path = join(root, "state.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    const chat = store.registerWorkspace({
+      repositoryPath: "/state/chats",
+      directory: "/state/chats/state",
+      kind: "folder",
+      managed: false,
+      chat: true,
+    });
+    assert.deepEqual(store.chatAgentState(chat.id), {
+      agentId: undefined,
+      sessionId: undefined,
+      config: {},
+    });
+    store.appendChat(chat.id, [{ kind: "user", text: "hello" }], "claude");
+    store.saveChatAgentSession(chat.id, "claude", "session-1");
+    store.saveChatConfig(chat.id, { model: "opus" });
+    // Saving the agent's state must not change the selected agent or the history.
+    assert.equal(store.chatThread(chat.id).agentId, "claude");
+    assert.equal(store.chatThread(chat.id).events.length, 1);
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.deepEqual(store.chatAgentState(chat.id), {
+      agentId: "claude",
+      sessionId: "session-1",
+      config: { model: "opus" },
+    });
+    // Appending later does not erase the saved state either.
+    store.appendChat(chat.id, [{ kind: "user", text: "again" }], "claude");
+    assert.equal(store.chatAgentState(chat.id).sessionId, "session-1");
+    store.deleteChat(chat.id);
+    assert.equal(store.chatAgentState(chat.id).sessionId, undefined);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
