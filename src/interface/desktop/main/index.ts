@@ -20,6 +20,9 @@ import { backendReadiness } from "./backend-readiness.js";
 
 const appRoot = process.cwd();
 const appIconPath = join(appRoot, "src/interface/desktop/assets/kairo-icon.png");
+// Menu bar icon: a black glyph on transparent. The "Template" suffix lets macOS tint it for the
+// light or dark menu bar; the @2x file is picked up automatically on Retina screens.
+const trayIconPath = join(appRoot, "src/interface/desktop/assets/kairo-trayTemplate.png");
 let mainWindow: BrowserWindow | undefined;
 let backend: ChildProcessWithoutNullStreams | undefined;
 let backendReady: Promise<void>;
@@ -303,8 +306,9 @@ function showWindow(): void {
 let tray: Tray | undefined;
 function createTray(): void {
   if (process.platform !== "darwin") return;
-  tray = new Tray(nativeImage.createEmpty());
-  tray.setTitle("Kairo");
+  const icon = nativeImage.createFromPath(trayIconPath);
+  icon.setTemplateImage(true);
+  tray = new Tray(icon);
   tray.setToolTip("Kairo is running");
   tray.setContextMenu(
     Menu.buildFromTemplate([
