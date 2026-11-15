@@ -14,7 +14,7 @@ import type {
   GitWorktree,
   WorkspaceSelection,
 } from "../../../domain/task-workspace.js";
-import type { ChatEvent, ChatThread } from "../../../domain/chat.js";
+import type { ChatEvent, ChatLive, ChatThread } from "../../../domain/chat.js";
 import type {
   WorkspaceTerminal,
   TerminalSnapshot,
@@ -30,7 +30,7 @@ import type {
   WorkspaceEntry,
 } from "../../../infrastructure/tools/workspace-files.js";
 
-export type { ChatEvent, ChatThread };
+export type { ChatEvent, ChatLive, ChatThread };
 export type {
   TerminalAgentInfo,
   TerminalSession,
@@ -116,6 +116,12 @@ export interface TerminalDesktopApi {
   closeTerminal(id: string): Promise<void>;
   renameTerminal(id: string, title: string): Promise<WorkspaceTerminal>;
   chatThread(workspaceId: string): Promise<ChatThread>;
+  /** Sends a message to the chat's agent; the reply arrives through `onChatChanged`. */
+  sendChat(workspaceId: string, text: string, agentId?: string): Promise<void>;
+  /** Answers an agent's permission request; no option cancels it. */
+  answerChat(workspaceId: string, requestId: string, optionId?: string): Promise<void>;
+  /** Stops the agent's current reply. */
+  cancelChat(workspaceId: string): Promise<void>;
   appendChat(
     workspaceId: string,
     events: Omit<ChatEvent, "id" | "createdAt">[],
@@ -128,6 +134,8 @@ export interface TerminalDesktopApi {
   onTerminalClosed(listener: (event: { id: string; workspaceId: string }) => void): () => void;
   onRuntimeError(listener: (event: { error: string }) => void): () => void;
   onSessionsChanged(listener: () => void): () => void;
+  /** Fires with a chat's workspace id when its history or live reply changed. */
+  onChatChanged(listener: (workspaceId: string) => void): () => void;
   /** Page zoom is owned by the main process so menu shortcuts and the indicator agree. */
   onZoom(listener: (event: { percent: number; announce: boolean }) => void): () => void;
   adjustZoom(delta: number): Promise<number>;

@@ -17,16 +17,17 @@ import {
   SelectValue,
 } from "./components/ui/select.js";
 import { cn } from "./lib/utils.js";
-import type { ChatEvent, ChatThread } from "../../shared/api.js";
+import type { ChatEvent, ChatLive, ChatThread } from "../../shared/api.js";
 import type { StartOptions } from "./new-session.js";
 
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 type Message = { id: string; role: ChatEvent["kind"]; text: string };
-type Thread = { agentId?: string; messages: Message[] };
+type Thread = { agentId?: string; messages: Message[]; live?: ChatLive };
 
 const toThread = (value: ChatThread): Thread => ({
   agentId: value.agentId,
+  live: value.live,
   messages: value.events.map((event) => ({ id: event.id, role: event.kind, text: event.text })),
 });
 
@@ -36,24 +37,17 @@ const undelivered = (agentName?: string) =>
     ? `${agentName} is selected, but Kairo is not connected to agents yet, so this message was not delivered.`
     : "Install an agent CLI to chat. Kairo will list it here once it is found.";
 
-/** Starts (or continues) a chat's saved history with a first message, as if it had been typed there. */
+/** Sends a chat's first message, as if it had been typed there. The backend saves it and replies. */
 export async function seedThread(
   chatId: string,
   agentId: string,
   text: string,
-  agentName?: string,
+  _agentName?: string,
 ): Promise<void> {
   try {
-    await window.kairo.appendChat(
-      chatId,
-      [
-        { kind: "user", text },
-        { kind: "notice", text: undelivered(agentName) },
-      ],
-      agentId,
-    );
+    await window.kairo.sendChat(chatId, text, agentId);
   } catch {
-    /* the chat opens empty if its history cannot be saved */
+    /* the chat opens empty if the message cannot be sent */
   }
 }
 
@@ -95,6 +89,7 @@ export function HomeScreen({
   const [project, setProject] = useState<string>();
   const [picked, setPicked] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
+  const [sendError, setSendError] = useState("");
   const known = [...picked.filter((path) => !projects.includes(path)), ...projects];
   const [thread, setThread] = useState<Thread>({ messages: [] });
   const [text, setText] = useState("");
@@ -113,8 +108,19 @@ export function HomeScreen({
     };
   }, [chatId]);
   useEffect(() => {
+    if (!chatId) return;
+    // The agent's reply and any question it asks arrive while the chat is open; reread on change.
+    return window.kairo.onChatChanged((id) => {
+      if (id === chatId)
+        void window.kairo
+          .chatThread(chatId)
+          .then((value) => setThread(toThread(value)))
+          .catch(() => {});
+    });
+  }, [chatId]);
+  useEffect(() => {
     end.current?.scrollIntoView?.({ block: "end" });
-  }, [thread.messages.length]);
+  }, [thread.messages.length, thread.live?.text, thread.live?.permission?.id]);
 
   const last = localStorage.getItem("kairo-last-agent");
   const agent =
@@ -184,6 +190,23 @@ export function HomeScreen({
         .finally(() => setStarting(false));
       return;
     }
+    if (chatId) {
+      setSendError("");
+      setText("");
+      void window.kairo
+        .sendChat(chatId, body, agent?.id)
+        .catch((cause: unknown) => {
+          setText(body);
+          setSendError(cause instanceof Error ? cause.message : String(cause));
+        })
+        .finally(() =>
+          window.kairo
+            .chatThread(chatId)
+            .then((value) => setThread(toThread(value)))
+            .catch(() => {}),
+        );
+      return;
+    }
     append(
       [
         { kind: "user", text: body },
@@ -201,7 +224,8 @@ export function HomeScreen({
       onSubmit={submit}
       label="Message"
       placeholder={agent ? `Message ${agent.name}…` : "Install an agent to start chatting"}
-      canSend={!!text.trim() && !starting}
+      canSend={!!text.trim() && !starting && !thread.live?.busy}
+      onStop={chatId && thread.live?.busy ? () => void window.kairo.cancelChat(chatId) : undefined}
       leading={
         location && (
           <DropdownMenu>
@@ -257,7 +281,7 @@ export function HomeScreen({
     />
   );
 
-  if (thread.messages.length)
+  if (thread.messages.length || thread.live?.busy)
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div
@@ -272,6 +296,10 @@ export function HomeScreen({
                 "m-0 break-words whitespace-pre-wrap text-[15px] leading-7",
                 message.role === "user" && "max-w-[80%] self-end rounded-2xl bg-card px-4 py-2.5",
                 message.role === "notice" && "text-sm text-muted-foreground",
+                (message.role === "tool_call" || message.role === "permission") &&
+                  "text-sm text-muted-foreground",
+                message.role === "tool_call" &&
+                  "self-start rounded-lg border border-border px-3 py-1 font-mono text-[13px]",
                 message.role === "switch" &&
                   "self-center rounded-full border border-border px-3 py-0.5 text-xs text-muted-foreground",
               )}
@@ -279,6 +307,43 @@ export function HomeScreen({
               {message.text}
             </p>
           ))}
+          {thread.live?.text && (
+            <p className="m-0 break-words whitespace-pre-wrap text-[15px] leading-7">
+              {thread.live.text}
+            </p>
+          )}
+          {thread.live?.permission && (
+            <div
+              className="flex flex-col gap-3 self-start rounded-2xl border border-border bg-card px-4 py-3"
+              role="group"
+              aria-label="Permission request"
+            >
+              <span className="text-sm">{thread.live.permission.title}</span>
+              <div className="flex flex-wrap gap-2">
+                {thread.live.permission.options.map((option) => (
+                  <Button
+                    key={option.id}
+                    size="sm"
+                    variant={option.kind.startsWith("allow") ? "default" : "outline"}
+                    onClick={() =>
+                      chatId &&
+                      void window.kairo.answerChat(chatId, thread.live!.permission!.id, option.id)
+                    }
+                  >
+                    {option.name}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+          {thread.live?.busy && !thread.live.text && !thread.live.permission && (
+            <p className="m-0 text-sm text-muted-foreground">Working…</p>
+          )}
+          {sendError && (
+            <p role="alert" className="m-0 text-sm text-destructive">
+              {sendError}
+            </p>
+          )}
           <div ref={end} />
         </div>
         <div className="mx-auto w-full max-w-[740px] px-6 pt-2 pb-5">{composer}</div>

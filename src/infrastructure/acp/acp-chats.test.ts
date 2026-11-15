@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { AcpChats } from "./acp-chats.js";
+
+const fixture = {
+  command: process.execPath,
+  args: [fileURLToPath(new URL("./fixture-agent.js", import.meta.url))],
+};
+
+function harness() {
+  const saved: { kind: string; text: string }[] = [];
+  const changes: string[] = [];
+  const chats = new AcpChats({
+    append: (_id, events, agentId) => {
+      saved.push(...events.map((event) => ({ kind: event.kind, text: event.text })));
+      return { agentId, events: [] };
+    },
+    changed: (id) => changes.push(id),
+    command: (agentId) => (agentId === "fixture" ? fixture : undefined),
+  });
+  const settled = async () => {
+    for (let wait = 0; wait < 200 && chats.live("c1"); wait++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  return { chats, saved, changes, settled };
+}
+
+test("a sent message is saved, answered by the agent and saved again", async () => {
+  const { chats, saved, changes, settled } = harness();
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "hi there");
+    assert.equal(chats.live("c1")?.busy, true);
+    await settled();
+    assert.deepEqual(saved, [
+      { kind: "user", text: "hi there" },
+      { kind: "agent", text: "You said: hi there" },
+    ]);
+    assert.equal(chats.live("c1"), undefined);
+    assert.ok(changes.length > 0);
+  } finally {
+    chats.close();
+  }
+});
+
+test("a permission request shows as live state and its answer is recorded", async () => {
+  const { chats, saved, settled } = harness();
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "ask please");
+    while (!chats.live("c1")?.permission) await new Promise((resolve) => setTimeout(resolve, 10));
+    const request = chats.live("c1")!.permission!;
+    chats.answer("c1", request.id, "allow");
+    await settled();
+    assert.deepEqual(
+      saved.map((event) => event.kind),
+      ["user", "tool_call", "permission", "agent"],
+    );
+    assert.equal(saved[2]?.text, "Allow: Write notes.txt");
+    assert.equal(saved[3]?.text, "Done.");
+  } finally {
+    chats.close();
+  }
+});
+
+test("a second message while the agent is replying is refused", async () => {
+  const { chats, settled } = harness();
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "ask first");
+    await assert.rejects(chats.send("c1", tmpdir(), "fixture", "again"), /still replying/);
+    while (!chats.live("c1")?.permission) await new Promise((resolve) => setTimeout(resolve, 10));
+    await chats.cancel("c1");
+    await settled();
+  } finally {
+    chats.close();
+  }
+});
+
+test("an agent failure becomes a notice and the next message starts fresh", async () => {
+  const { chats, saved, settled } = harness();
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "fail now");
+    await settled();
+    assert.equal(saved.at(-1)?.kind, "notice");
+    assert.match(saved.at(-1)!.text, /failed on purpose/);
+    await chats.send("c1", tmpdir(), "fixture", "back");
+    await settled();
+    assert.equal(saved.at(-1)?.text, "You said: back");
+  } finally {
+    chats.close();
+  }
+});
+
+test("stopping before the agent is ready sends nothing", async () => {
+  const { chats, saved, settled } = harness();
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "never sent");
+    await chats.cancel("c1");
+    await settled();
+    assert.deepEqual(saved, [{ kind: "user", text: "never sent" }]);
+  } finally {
+    chats.close();
+  }
+});
+
+test("an agent without an ACP adapter is not supported", async () => {
+  const { chats } = harness();
+  assert.equal(chats.supports("codex"), false);
+  await assert.rejects(chats.send("c1", tmpdir(), "codex", "hi"), /cannot chat in Kairo yet/);
+});

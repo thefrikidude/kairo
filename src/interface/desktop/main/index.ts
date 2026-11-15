@@ -6,6 +6,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  Tray,
   type MenuItemConstructorOptions,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
@@ -194,6 +195,9 @@ function registerIpc(): void {
   handle("terminal:rename", "terminal:rename");
   handle("chat:thread", "chat:thread");
   handle("chat:append", "chat:append");
+  handle("chat:send", "chat:send");
+  handle("chat:answer", "chat:answer");
+  handle("chat:cancel", "chat:cancel");
   handle("chat:import", "chat:import");
 
   ipcMain.handle("workspace:open", async (event) => {
@@ -286,6 +290,31 @@ function loadRenderer(window: BrowserWindow, hash = ""): void {
   else void window.loadFile(join(appRoot, "out/renderer/index.html"), hash ? { hash } : undefined);
 }
 
+/** Brings the window back, or opens a new one when it was closed. */
+function showWindow(): void {
+  if (!mainWindow) return createWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+// Closing the window leaves Kairo and any agent replying in it running on macOS. The menu bar
+// item shows that, and is the way to reopen the window or quit for good.
+let tray: Tray | undefined;
+function createTray(): void {
+  if (process.platform !== "darwin") return;
+  tray = new Tray(nativeImage.createEmpty());
+  tray.setTitle("Kairo");
+  tray.setToolTip("Kairo is running");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open Kairo", click: showWindow },
+      { type: "separator" },
+      { label: "Quit Kairo", click: () => app.quit() },
+    ]),
+  );
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -320,6 +349,7 @@ app
     registerIpc();
     Menu.setApplicationMenu(buildMenu());
     createWindow();
+    createTray();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });

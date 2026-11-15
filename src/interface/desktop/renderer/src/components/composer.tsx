@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Square } from "lucide-react";
 import { Button } from "./ui/button.js";
 import { Textarea } from "./ui/textarea.js";
 import { cn } from "../lib/utils.js";
@@ -16,6 +16,7 @@ export function Composer({
   label,
   sendLabel = "Send",
   canSend,
+  onStop,
   autoFocus,
   leading,
   trailing,
@@ -28,6 +29,8 @@ export function Composer({
   label: string;
   sendLabel?: string;
   canSend: boolean;
+  /** While set, the send button becomes a stop button, for an agent that is replying. */
+  onStop?(): void;
   autoFocus?: boolean;
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
@@ -63,15 +66,21 @@ export function Composer({
         <div className="flex min-w-0 items-center gap-1">{leading}</div>
         <div className="flex items-center gap-1.5">
           {trailing}
-          <Button
-            type="submit"
-            size="icon"
-            className="size-8"
-            aria-label={sendLabel}
-            disabled={!canSend}
-          >
-            <ArrowUp />
-          </Button>
+          {onStop ? (
+            <Button type="button" size="icon" className="size-8" aria-label="Stop" onClick={onStop}>
+              <Square className="fill-current" />
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              size="icon"
+              className="size-8"
+              aria-label={sendLabel}
+              disabled={!canSend}
+            >
+              <ArrowUp />
+            </Button>
+          )}
         </div>
       </div>
     </form>

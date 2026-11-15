@@ -11,5 +11,14 @@ export type ChatEvent = {
   agentId?: string;
   createdAt: number;
 };
-/** A chat's saved history and its selected agent. The thread of a chat is its workspace's id. */
-export type ChatThread = { agentId?: string; events: ChatEvent[] };
+/** What an agent is doing right now and has not finished: streamed text and a pending question. */
+export type ChatLive = {
+  busy: boolean;
+  text: string;
+  permission?: { id: string; title: string; options: { id: string; name: string; kind: string }[] };
+};
+/**
+ * A chat's saved history and its selected agent. The thread of a chat is its workspace's id.
+ * `live` is not stored: it is present only while an agent is replying.
+ */
+export type ChatThread = { agentId?: string; events: ChatEvent[]; live?: ChatLive };

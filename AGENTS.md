@@ -28,7 +28,8 @@ running anything that loads them, such as the Electron smoke scripts.
 - `src/infrastructure`: everything that touches the outside world.
   - `agents`: the 45-agent catalog, install discovery, native-session capture and resume args.
   - `terminal`: PTY management and the working/waiting/idle activity inference.
-  - `persistence`: the SQLite store for workspaces and sessions.
+  - `acp`: Agent Client Protocol chat sessions (agent child process, handshake, event mapping).
+  - `persistence`: the SQLite store for workspaces, sessions and chat history.
   - `repository`, `workspaces`: Git worktrees and workspace lifecycle.
   - `tools`: read-only review (`workspace-review`) and file browsing (`workspace-files`).
 - `src/interface/desktop`: the app shell.
@@ -49,6 +50,18 @@ JSON lines → `terminal-runtime.ts`. Adding a method means touching all of thes
 
 Only the main window is trusted for IPC. Keep it that way.
 
+## Chat and data model
+
+- A chat is a workspace with `chat: true` (not a path comparison). Its thread id is the workspace
+  id; a chat has no session row. `kind` still describes the checkout (folder, checkout, worktree).
+- Chat history is `chat_events`, an append-only journal keyed `(workspace_id, seq)`. Store finished
+  items only, never streamed deltas. ACP has no replay cursor, so this journal is the source of truth.
+- `localStorage` is for UI-only preferences (theme, widths, collapsed sections). Anything the
+  backend or a future daemon needs goes in SQLite.
+- Schema changes are numbered migrations tracked by `PRAGMA user_version` in
+  `sqlite-terminal-session-store.ts`. Add a migration instead of an ad hoc `ALTER TABLE` check, and
+  add a test that opens a legacy database.
+
 ## Conventions
 
 - Imports use the `.js` extension (NodeNext ESM), even for `.ts` sources.
@@ -56,6 +69,9 @@ Only the main window is trusted for IPC. Keep it that way.
 - Tests sit next to the code as `*.test.ts` and use `node:test` with `node:assert/strict`.
 - Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`).
 - Comments explain why, not what. Match the surrounding density.
+- Never prune `.xterm*` or `.scrollbar` rules from `style.css` as "unused". xterm creates those
+  classes at runtime, so they are absent from source; removing them leaves a black strip under the
+  terminal.
 - User-facing errors are full sentences; tests often match them by regex, so do not reword
   existing messages casually.
 
@@ -69,6 +85,13 @@ Only the main window is trusted for IPC. Keep it that way.
   click, read and screenshot it through `scripts/verify/control.mjs`.
 - No real agent or provider usage is needed. The Electron smoke harness uses a fixture CLI:
   `node scripts/desktop-smoke.mjs` (needs `pnpm build` and `pnpm desktop:build` first).
+- `scripts/desktop-smoke.cjs` is stale (it still clicks `.changed-file-button` and types into the
+  Workspace project field, now a dropdown). Fix its selectors before relying on it.
+- In zsh, call the harness through a function, not a variable:
+  `c() { node scripts/verify/control.mjs "$@"; }`.
+- Chat replies go over ACP (`src/infrastructure/acp`). Set `KAIRO_ACP_AGENT` to a JSON array such as
+  `["node", "dist/infrastructure/acp/fixture-agent.js"]` to use the fixture ACP agent (it echoes;
+  "ask …" requests permission, "fail …" errors) instead of the real Claude adapter.
 - One test, `terminal-agent-discovery`, depends on which agent CLIs are installed on the host and
   fails on some machines. Check whether a failure is pre-existing before blaming your change.
 
@@ -76,9 +99,15 @@ Only the main window is trusted for IPC. Keep it that way.
 
 - Terminals are the foundation: agents run as their normal interactive CLIs in a PTY.
 - Kairo has no built-in model engine, API-key settings, or automatic agent delegation today.
-- Under discussion, not built: a chat mode that drives several agents in one thread through
-  Agent Client Protocol (UI to agent), with A2A-shaped tasks for delegation between agents. If you
-  work on this, keep terminals fully working and treat chat as an additional mode.
+- In progress: a chat mode that talks to agents through ACP, which here means Agent Client
+  Protocol (UI to one agent), not Agent Communication Protocol. It uses the pinned
+  `@agentclientprotocol/sdk` and starts with `@agentclientprotocol/claude-agent-acp`. Terminals stay
+  PTY-based and fully working; chat is an additional mode.
+- Not built: A2A-shaped tasks for hand-off between agents (`delegated_from` on sessions is the only
+  groundwork), and a background daemon. `docs/acp-a2a-groundwork.md` has the plan and the reasoning.
+- Reference implementations are checked out read-only under `~/Computer-Science/open-source/`
+  (orca, agent-orchestrator, t3code, opencode). Use them for ACP handshake and journaling patterns;
+  none of them implements A2A.
 - Git operations shell out to `git` with `GIT_OPTIONAL_LOCKS=0` and literal pathspecs. Keep
   review code read-only so it never refreshes or locks the user's index.
 - macOS is the primary platform (for example, "Open in Cursor" is macOS-only).

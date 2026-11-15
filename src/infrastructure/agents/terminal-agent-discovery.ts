@@ -48,6 +48,10 @@ export class TerminalAgentDiscovery {
       hydratePath?: () => Promise<string | undefined>;
     } = {},
   ) {}
+  /** PATH including shell-managed installs, for starting agent adapters. */
+  path(): Promise<string> {
+    return this.environmentPath();
+  }
   private environmentPath(): Promise<string> {
     return (this.pathPromise ??= (async () => {
       const inherited = this.options.path ?? process.env.PATH ?? "";
@@ -70,6 +74,10 @@ export class TerminalAgentDiscovery {
       ];
       return [...new Set(dirs.filter(isAbsolute))].join(delimiter);
     })());
+  }
+  /** The full path of an installed command, or nothing when it is not installed. */
+  locate(command: string): Promise<string | undefined> {
+    return this.executable(command);
   }
   private async executable(command: string): Promise<string | undefined> {
     const path = await this.environmentPath();

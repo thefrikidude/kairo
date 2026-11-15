@@ -17,6 +17,7 @@ import { TerminalAgentDiscovery } from "../../../infrastructure/agents/terminal-
 import { WorkspaceTerminals } from "../../../infrastructure/terminal/workspace-terminals.js";
 import {
   agentDefinition,
+  terminalAgentCatalog,
   normalizeNativeSession,
   canResumeAgent,
   nativePickerArgs,
@@ -35,6 +36,7 @@ import type {
 } from "../../../domain/terminal-agent.js";
 import type { WorkspaceSelection } from "../../../domain/task-workspace.js";
 import type { ChatEvent } from "../../../domain/chat.js";
+import { AcpChats, acpCommand } from "../../../infrastructure/acp/acp-chats.js";
 import type { TerminalDesktopBootstrap } from "../shared/terminal-api.js";
 
 export type TerminalDesktopRequest = { id: number; method: string; args: unknown[] };
@@ -69,7 +71,11 @@ export async function createTerminalDesktopRuntime(
   emitEvent: Emitter,
   options: {
     store?: SqliteTerminalSessionStore;
-    agents?: Pick<TerminalAgentDiscovery, "refresh" | "launch">;
+    agents?: Pick<TerminalAgentDiscovery, "refresh" | "launch"> & {
+      path?(): Promise<string>;
+      locate?(command: string): Promise<string | undefined>;
+    };
+    chats?: AcpChats;
     worktrees?: GitWorkspaces;
     terminals?: WorkspaceTerminals;
     nativeReader?: NativeSessionReader;
@@ -98,6 +104,15 @@ export async function createTerminalDesktopRuntime(
     if (closed) return;
     emitEvent(event, payload);
   }
+  let agentPath: string | undefined;
+  let claudePath: string | undefined;
+  const chats =
+    options.chats ??
+    new AcpChats({
+      append: (id, events, agentId) => store.appendChat(id, events, agentId),
+      changed: (id) => emit("chat:changed", id),
+      command: (agentId) => acpCommand(agentId, agentPath, claudePath),
+    });
   const terminals = options.terminals ?? new WorkspaceTerminals(emit);
   const archiving = new Set<string>();
   const lifecycle = new WorkspaceLifecycle(
@@ -419,6 +434,7 @@ export async function createTerminalDesktopRuntime(
   async function close(): Promise<void> {
     if (closePromise) return closePromise;
     closed = true;
+    chats.close();
     terminals.beginClose();
     if (nativeTimer) clearTimeout(nativeTimer);
     closePromise = (async () => {
@@ -509,6 +525,7 @@ export async function createTerminalDesktopRuntime(
           (item) => item.workspaceId === target.id,
         ))
           store.delete(current.id);
+        chats.closeChat(target.id);
         store.deleteChat(target.id);
         return snapshot();
       }
@@ -762,7 +779,46 @@ export async function createTerminalDesktopRuntime(
         return;
       case "chat:thread":
         if (typeof first !== "string") throw new Error("Choose a chat.");
-        return store.chatThread(first);
+        const live = chats.live(first);
+        return live ? { ...store.chatThread(first), live } : store.chatThread(first);
+      case "chat:send": {
+        if (typeof first !== "string" || typeof second !== "string")
+          throw new Error("Choose a chat and write a message.");
+        const target = workspace(first);
+        const body = chatEvent({ kind: "user", text: second.trim() });
+        if (!body.text) throw new Error("Write a message first.");
+        const agentId = chatAgent(third) ?? store.chatThread(target.id).agentId;
+        if (!agentId) throw new Error("Choose an agent first.");
+        if (!chats.supports(agentId)) {
+          const name = terminalAgentCatalog.find((agent) => agent.id === agentId)?.name ?? agentId;
+          store.appendChat(
+            target.id,
+            [
+              body,
+              {
+                kind: "notice",
+                text: `${name} cannot chat in Kairo yet, so this message was not delivered. Open it in a terminal instead.`,
+              },
+            ],
+            agentId,
+          );
+          emit("chat:changed", target.id);
+          return;
+        }
+        agentPath ??= await agents.path?.();
+        claudePath ??= await agents.locate?.("claude");
+        await chats.send(target.id, target.directory, agentId, body.text);
+        return;
+      }
+      case "chat:answer":
+        if (typeof first !== "string" || typeof second !== "string")
+          throw new Error("Choose a chat and a request.");
+        chats.answer(first, second, typeof third === "string" ? third : undefined);
+        return;
+      case "chat:cancel":
+        if (typeof first !== "string") throw new Error("Choose a chat.");
+        await chats.cancel(first);
+        return;
       case "chat:append": {
         if (typeof first !== "string" || !Array.isArray(second))
           throw new Error("Choose a chat and its messages.");

@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { AcpSession, type AcpPermissionRequest } from "./acp-session.js";
+
+const fixture = {
+  command: process.execPath,
+  args: [fileURLToPath(new URL("./fixture-agent.js", import.meta.url))],
+};
+
+function record() {
+  const log = {
+    items: [] as [string, string][],
+    deltas: [] as string[],
+    asked: [] as AcpPermissionRequest[],
+  };
+  return {
+    log,
+    handlers: {
+      delta: (text: string) => log.deltas.push(text),
+      item: (kind: "agent" | "tool_call", text: string) => log.items.push([kind, text]),
+      permission: (request: AcpPermissionRequest) => log.asked.push(request),
+    },
+  };
+}
+
+test("a prompt streams text and keeps one finished reply", async () => {
+  const { log, handlers } = record();
+  const session = await AcpSession.start(fixture, tmpdir(), handlers);
+  try {
+    assert.equal(await session.prompt("hello"), "end_turn");
+    assert.deepEqual(log.deltas, ["You said: ", "hello"]);
+    assert.deepEqual(log.items, [["agent", "You said: hello"]]);
+  } finally {
+    session.close();
+  }
+});
+
+test("a permission request waits for an answer and the agent acts on it", async () => {
+  const { log, handlers } = record();
+  const session = await AcpSession.start(fixture, tmpdir(), handlers);
+  try {
+    const turn = session.prompt("ask to write");
+    while (!log.asked.length) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(log.asked[0]?.title, "Write notes.txt");
+    assert.deepEqual(
+      log.asked[0]?.options.map((option) => option.id),
+      ["allow", "deny"],
+    );
+    assert.equal(session.answer(log.asked[0]!.id, "allow"), true);
+    await turn;
+    assert.deepEqual(log.items, [
+      ["tool_call", "Write notes.txt"],
+      ["agent", "Done."],
+    ]);
+  } finally {
+    session.close();
+  }
+});
+
+test("cancelling a pending permission answers it as cancelled", async () => {
+  const { log, handlers } = record();
+  const session = await AcpSession.start(fixture, tmpdir(), handlers);
+  try {
+    const turn = session.prompt("ask again");
+    while (!log.asked.length) await new Promise((resolve) => setTimeout(resolve, 10));
+    await session.cancel();
+    await turn;
+    assert.equal(session.answer(log.asked[0]!.id, "allow"), false);
+  } finally {
+    session.close();
+  }
+});
+
+test("an agent error rejects the prompt with its message", async () => {
+  const { handlers } = record();
+  const session = await AcpSession.start(fixture, tmpdir(), handlers);
+  try {
+    await assert.rejects(session.prompt("fail now"), /failed on purpose/);
+  } finally {
+    session.close();
+  }
+});
+
+test("an agent that cannot start fails with a readable error", async () => {
+  const { handlers } = record();
+  await assert.rejects(
+    AcpSession.start({ command: "kairo-no-such-agent", args: [] }, tmpdir(), handlers),
+    /Could not start the agent/,
+  );
+});
