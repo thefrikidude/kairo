@@ -1,4 +1,5 @@
 import { UsageChip } from "./usage-chip.js";
+import { ModelPicker } from "./model-picker.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Folder, FolderOpen } from "lucide-react";
 import { Button } from "./components/ui/button.js";
@@ -194,10 +195,21 @@ export function HomeScreen({
               .join("  "),
           }))
       : [];
-  // The agent's own settings worth switching mid-chat: permission mode, model and reasoning effort.
-  const pickers = (["mode", "model", "thought_level"] as const).flatMap(
-    (category) => thread.config?.filter((option) => option.category === category) ?? [],
-  );
+  // The agent's own settings worth switching mid-chat: permission mode, and model with its effort.
+  const settings = (category: string) =>
+    thread.config?.filter((item) => item.category === category);
+  const modes = settings("mode") ?? [];
+  const model = settings("model")?.[0];
+  const effort = settings("thought_level")?.[0];
+  const changeSetting = (id: string, value: string) => {
+    if (!chatId) return;
+    setSendError("");
+    void window.kairo
+      .setChatConfig(chatId, id, value)
+      .catch((cause: unknown) =>
+        setSendError(cause instanceof Error ? cause.message : String(cause)),
+      );
+  };
   /** Saves new messages (and the selected agent) with the backend, then shows what it stored. */
   const append = (events: Omit<ChatEvent, "id" | "createdAt">[], agentId?: string) => {
     if (!chatId) {
@@ -349,19 +361,12 @@ export function HomeScreen({
       trailing={
         <>
           {chatId &&
-            pickers.map((option) => (
+            modes.map((option) => (
               <Select
                 key={option.id}
                 value={option.current}
                 disabled={!!thread.live?.busy}
-                onValueChange={(value) => {
-                  setSendError("");
-                  void window.kairo
-                    .setChatConfig(chatId, option.id, value)
-                    .catch((cause: unknown) =>
-                      setSendError(cause instanceof Error ? cause.message : String(cause)),
-                    );
-                }}
+                onValueChange={(value) => changeSetting(option.id, value)}
               >
                 <SelectTrigger aria-label={option.name} className="h-8 max-w-48 border-0 text-sm">
                   <SelectValue />
@@ -375,6 +380,14 @@ export function HomeScreen({
                 </SelectContent>
               </Select>
             ))}
+          {chatId && (
+            <ModelPicker
+              model={model}
+              effort={effort}
+              disabled={!!thread.live?.busy}
+              onChange={changeSetting}
+            />
+          )}
           <UsageChip agentId={agent?.id} agentName={agent?.name ?? ""} />
           <Select
             value={agent?.id ?? ""}
