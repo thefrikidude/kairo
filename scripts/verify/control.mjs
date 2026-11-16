@@ -121,7 +121,9 @@ async function launch() {
   git("commit", "-m", "Initial");
 
   const agent = `#!${process.execPath}\n${await readFile(join(repo, "scripts/verify/fixtures/agent-activity.cjs"), "utf8")}`;
-  for (const name of ["codex", "claude"]) await writeFile(join(bin, name), agent, { mode: 0o755 });
+  // --real-claude leaves the real `claude` on PATH, for chats that must talk to the real adapter.
+  for (const name of flags["real-claude"] ? ["codex"] : ["codex", "claude"])
+    await writeFile(join(bin, name), agent, { mode: 0o755 });
 
   const { SqliteTerminalSessionStore } = await import(pathToFileURL(store).href);
   const { GitWorkspaces } = await import(

@@ -27,6 +27,9 @@ baseline, a plain folder, and three sessions: `ticker` and `quiet` share the Git
 - The fixture `claude` (alias `quiet`) is idle until asked, then works for about a second.
 - `quiet` and `plain` start stopped. Start them with `start-session <alias>`.
 
+`launch --real-claude` leaves out the fixture `claude`, so a chat uses the user's real Claude (this uses real
+usage: only with the user's go-ahead, and set `ANTHROPIC_MODEL` to a small model first).
+
 For first-run states, `launch --empty` starts with no projects (home screen), and `launch --empty --with-project` adds the repo as a project with no workspace.
 
 Each launch prints a run ID and the artifacts folder. The newest run is remembered, so later
