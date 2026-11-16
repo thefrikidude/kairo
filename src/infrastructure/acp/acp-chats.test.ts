@@ -690,6 +690,22 @@ test("a background command's record says it was started in the background and wh
   }
 });
 
+test("probing an agent saves what it offers without starting a chat", async () => {
+  const saved: string[] = [];
+  const { chats, changes } = harness(
+    { config: {} },
+    { saveConfigOptions: (agentId, options) => saved.push(`${agentId}:${options.length}`) },
+  );
+  try {
+    await chats.probe("fixture", tmpdir());
+    assert.deepEqual(saved, ["fixture:2"]);
+    assert.equal(chats.live("c1"), undefined);
+    assert.deepEqual(changes, [], "no chat is involved");
+  } finally {
+    chats.close();
+  }
+});
+
 test("a chat's agent starts with its last model, and picking one remembers it", async () => {
   const picks: string[] = [];
   let started = false;

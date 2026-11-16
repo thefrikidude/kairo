@@ -80,6 +80,8 @@ export async function createTerminalDesktopRuntime(
     worktrees?: GitWorkspaces;
     terminals?: WorkspaceTerminals;
     nativeReader?: NativeSessionReader;
+    /** Look up what each installed chat agent offers (models, effort, modes) in the background. */
+    probe?: boolean;
   } = {},
 ) {
   const store = options.store ?? (await SqliteTerminalSessionStore.open());
@@ -510,6 +512,29 @@ export async function createTerminalDesktopRuntime(
         sessionErrors[active] = errorText(error);
       });
   })();
+  // Each chat agent's models and settings are read once in the background, and again when they are
+  // a day old, so the pickers are there the moment a chat opens instead of after the agent starts.
+  if (options.probe && process.env.KAIRO_NO_PROBE !== "1") {
+    void (async () => {
+      await ready.catch(() => {});
+      const found = await agents.refresh().catch(() => []);
+      if (!catalog.length) catalog = found;
+      agentPath ??= await agents.path?.();
+      claudePath ??= await agents.locate?.("claude");
+      const root = join(chatsRoot(), "probe");
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      for (const { id, installed } of found) {
+        if (closed) return;
+        if (!installed || !chats.supports(id)) continue;
+        const age = store.agentConfigAge(id);
+        if (age !== undefined && age < 24 * 60 * 60 * 1000) continue;
+        const timeout = new Promise<void>((_, reject) =>
+          setTimeout(() => reject(new Error("The agent took too long to start.")), 90_000).unref(),
+        );
+        await Promise.race([chats.probe(id, root), timeout]).catch(() => {});
+      }
+    })();
+  }
   async function close(): Promise<void> {
     if (closePromise) return closePromise;
     closed = true;

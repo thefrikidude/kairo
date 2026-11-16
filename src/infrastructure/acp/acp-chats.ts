@@ -354,6 +354,28 @@ export class AcpChats {
     return true;
   }
 
+  /**
+   * Starts an agent just to read what it offers (models, effort, permission modes) and saves
+   * that, so the pickers can show it before any chat has started one. No message is sent.
+   */
+  async probe(agentId: string, directory: string): Promise<void> {
+    const command = this.deps.command(agentId);
+    if (!command) return;
+    const session = await (this.deps.start ?? AcpSession.start)(command, directory, {
+      delta: () => {},
+      item: () => {},
+      permission: () => {},
+    });
+    try {
+      this.deps.saveConfigOptions?.(agentId, session.config);
+    } finally {
+      session.close();
+    }
+    // Chats waiting on this agent's list can show it now.
+    for (const [id, entry] of this.entries)
+      if (entry.agentId === agentId && !entry.session) this.changed(id, true);
+  }
+
   /** Starts the agent ahead of the first message, so its settings can be shown and changed. */
   prepare(chatId: string, directory: string, agentId: string): void {
     const command = this.deps.command(agentId);

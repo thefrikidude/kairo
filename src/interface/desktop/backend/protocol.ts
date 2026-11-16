@@ -89,7 +89,9 @@ function parseRequest(line: string): DesktopRequest | undefined {
 }
 
 const input = createInterface({ input: process.stdin });
-const runtime = await createDesktopRuntime((event, payload) => output({ event, payload }));
+const runtime = await createDesktopRuntime((event, payload) => output({ event, payload }), {
+  probe: true,
+});
 
 try {
   await runtime.ready;

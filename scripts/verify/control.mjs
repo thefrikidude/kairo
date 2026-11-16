@@ -164,6 +164,8 @@ async function launch() {
         PATH: bin + delimiter + process.env.PATH,
         SHELL: "/bin/sh",
         KAIRO_STATE_DIR: state,
+        // Looking up real adapters in the background is left out unless the run uses one.
+        KAIRO_NO_PROBE: flags["real-claude"] || flags["real-codex"] ? "" : "1",
         KAIRO_VERIFY_TOKEN: token,
         KAIRO_VERIFY_INFO: infoFile,
         KAIRO_VERIFY_ARTIFACTS: artifacts,
