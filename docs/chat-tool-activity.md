@@ -65,17 +65,27 @@ nothing shows a result, a status or a real command.
 
 ## Built so far
 
-The in-flight part of step 1 was built early, for the agent status popover: `AcpSession` passes
-every `tool_call` and `tool_call_update` to `AcpChats`, which tracks calls that have started and
-not finished. An agent with a call running is always **working** (never stalled), and its status
-reads "Running `<command>`", aged from when that call started. Commands the agent
-starts in the background (`run_in_background`) are tracked too: the call completes at once, so
-Kairo remembers the command and watches its output file, which Claude ends with a line such as
-`[exited with code 0]`; until then the agent reads "Running in the background: `<command>`" even
-though its turn is over. What an agent says on its own after a turn (for example reporting that
-the job finished) is now saved to the chat instead of being dropped. Nothing else from this plan is
-built: updates are still not merged into stored records, and the chat still shows one line per
-call.
+Decided 16 November 2026: commands run in the foreground **expand in place** in the chat, and
+commands left running in the background go to a **Background tasks panel** in the right sidebar,
+opened from a three-dot menu at the top right.
+
+- **Records:** every tool call is merged from its updates into one stored record (tool name, kind,
+  command, the agent's description, output cut to 32 KB, timing, status), linked to its chat event
+  (migration 7). Calls still running when the app restarts are marked interrupted.
+- **In the chat:** calls that run one after another are one line that opens in place. While
+  running: a spinner, the description and a live timer. Afterwards: the description, or a count
+  such as "Ran 2 commands, read 1 file". Opened: a card with the tool name, the command on a
+  coloured `$` line and its output. A sub-agent's calls nest inside its call.
+- **Background commands:** a command started in the background is "completed" at once, so Kairo
+  keeps it as a running task and follows its output file, which Claude ends with a line such as
+  `[exited with code 0]` (the path is taken from the agent's sentence, without its full stop). The
+  chat shows "Running in the background: …" with a link; the panel lists Running and Finished tasks
+  with the command and live output. The agent reads as working until the command ends, and what it
+  says on its own afterwards is saved to the chat.
+- **Status:** an agent with a call running is always working, never stalled.
+
+Not built: the side panel for foreground calls (not wanted, they open in place), merging history
+between agents, and trimming very large threads (all records are sent with the thread).
 
 ## Design
 
