@@ -58,6 +58,8 @@ const api: DesktopApi = {
   chatThread: (workspaceId) => invoke("chat:thread", workspaceId),
   appendChat: (workspaceId, events, agentId) => invoke("chat:append", workspaceId, events, agentId),
   chatOverview: () => invoke("chat:overview"),
+  agentUsage: () => invoke("usage:get"),
+  refreshAgentUsage: (agentId) => invoke("usage:refresh", agentId),
   backgroundOutput: (workspaceId, toolCallId) =>
     invoke("chat:background-output", workspaceId, toolCallId),
   sendChat: (workspaceId, text, agentId) => invoke("chat:send", workspaceId, text, agentId),
@@ -80,6 +82,7 @@ const api: DesktopApi = {
   onRuntimeError: (listener) => subscribe("runtime:error", listener),
   onSessionsChanged: (listener) => subscribe("sessions:changed", listener),
   onChatChanged: (listener) => subscribe("chat:changed", listener),
+  onUsageChanged: (listener) => subscribe("usage:changed", listener),
   dragWindow: (active) => ipcRenderer.invoke("window:drag", active),
   onZoom: (listener) => subscribe("zoom:changed", listener),
   adjustZoom: (delta) => ipcRenderer.invoke("zoom:adjust", delta),

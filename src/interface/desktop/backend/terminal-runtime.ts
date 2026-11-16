@@ -5,6 +5,9 @@ import {
   type NativeSessionLookup,
 } from "../../../infrastructure/agents/native-session-reader.js";
 import { WorkspaceLifecycle } from "./workspace-lifecycle.js";
+import { UsageService } from "../../../infrastructure/usage/usage-service.js";
+import { readCodexUsage } from "../../../infrastructure/usage/codex-usage.js";
+import { readClaudeUsage } from "../../../infrastructure/usage/claude-usage.js";
 import type { WorkspaceCreation } from "../../../domain/task-workspace.js";
 import { realpathSync } from "node:fs";
 import { mkdir, open, realpath, rm } from "node:fs/promises";
@@ -175,7 +178,12 @@ export async function createTerminalDesktopRuntime(
         open: (id) => orchestrator.open(id),
         close: (id) => orchestrator.closeSession(id),
       },
-      finished: (id, outcome) => orchestrator.finished(id, outcome),
+      finished: (id, outcome) => {
+        orchestrator.finished(id, outcome);
+        // A reply has just used some of the plan, so the numbers are read again.
+        const agentId = store.chatThread(id).agentId;
+        if (agentId) void refreshUsage(agentId, false);
+      },
       loadState: (id) => store.chatAgentState(id),
       saveSession: (id, agentId, sessionId) => store.saveChatAgentSession(id, agentId, sessionId),
       saveConfig: (id, config) => store.saveChatConfig(id, config),
@@ -194,6 +202,33 @@ export async function createTerminalDesktopRuntime(
         store.saveAgentCommands(agentId, store.workspace(id)?.chat ? "" : directory, commands),
       command: (agentId) => acpCommand(agentId, agentPath, claudePath),
     });
+  // How much of each agent's plan is used, read from the agent itself (see infrastructure/usage).
+  const usage = new UsageService(
+    {
+      codex: async () =>
+        readCodexUsage(
+          (await agents.locate?.("codex")) ?? "codex",
+          agentPath ? { ...process.env, PATH: agentPath } : process.env,
+        ),
+      claude: async () => {
+        const command = acpCommand("claude", agentPath, claudePath);
+        if (!command) throw new Error("Claude cannot chat in Kairo here.");
+        const directory = join(chatsRoot(), "probe");
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        return readClaudeUsage(command, directory);
+      },
+    },
+    () => emit("usage:changed", undefined),
+    // Twenty seconds apart at the closest: a message ends, then the numbers are read again.
+    20_000,
+  );
+  async function refreshUsage(agentId: string, force: boolean): Promise<void> {
+    if (!usage.supports(agentId) || closed) return;
+    if (!catalog.some((item) => item.id === agentId && item.installed)) return;
+    agentPath ??= await agents.path?.();
+    claudePath ??= await agents.locate?.("claude");
+    await usage.refresh(agentId, force);
+  }
   const terminals = options.terminals ?? new WorkspaceTerminals(emit);
   const archiving = new Set<string>();
   const lifecycle = new WorkspaceLifecycle(
@@ -533,6 +568,7 @@ export async function createTerminalDesktopRuntime(
         );
         await Promise.race([chats.probe(id, root), timeout]).catch(() => {});
       }
+      for (const { id, installed } of found) if (installed) void refreshUsage(id, false);
     })();
   }
   async function close(): Promise<void> {
@@ -917,6 +953,12 @@ export async function createTerminalDesktopRuntime(
           return "";
         }
       }
+      case "usage:get":
+        return usage.all();
+      case "usage:refresh":
+        if (typeof first !== "string") throw new Error("Choose an agent.");
+        await refreshUsage(first, true);
+        return;
       case "chat:overview": {
         const open = new Map(
           store

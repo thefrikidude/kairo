@@ -22,6 +22,7 @@ import type {
   ChatThread,
   AgentStatus,
 } from "../../../domain/chat.js";
+import type { AgentUsage, UsageWindow } from "../../../domain/usage.js";
 import type {
   WorkspaceTerminal,
   TerminalSnapshot,
@@ -128,6 +129,10 @@ export interface TerminalDesktopApi {
   chatThread(workspaceId: string): Promise<ChatThread>;
   /** What every chat with a conversation is doing, for the status popover. */
   chatOverview(): Promise<AgentStatus[]>;
+  /** What each agent last reported about how much of its plan is used. */
+  agentUsage(): Promise<AgentUsage[]>;
+  /** Reads an agent's usage again now; the result arrives through `onUsageChanged`. */
+  refreshAgentUsage(agentId: string): Promise<void>;
   /** The latest output of a command an agent left running in the background. */
   backgroundOutput(workspaceId: string, toolCallId: string): Promise<string>;
   /** Sends a message to the chat's agent; the reply arrives through `onChatChanged`. */
@@ -154,6 +159,7 @@ export interface TerminalDesktopApi {
   onSessionsChanged(listener: () => void): () => void;
   /** Fires with a chat's workspace id when its history or live reply changed. */
   onChatChanged(listener: (workspaceId: string) => void): () => void;
+  onUsageChanged(listener: () => void): () => void;
   /** Page zoom is owned by the main process so menu shortcuts and the indicator agree. */
   /** Moves the window with the pointer while on; used when the page is zoomed, see main.tsx. */
   dragWindow(active: boolean): Promise<void>;
@@ -173,3 +179,5 @@ export interface TerminalDesktopApi {
   ): Promise<{ diff: string; unavailable?: string }>;
   openInCursor(id: string, path: string): Promise<void>;
 }
+
+export type { AgentUsage, UsageWindow };
