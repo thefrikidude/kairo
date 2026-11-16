@@ -116,3 +116,33 @@ export function matchesQuery(item: AgentStatus, query: string, agent?: string): 
     .toLowerCase();
   return words.every((word) => text.includes(word));
 }
+
+/**
+ * Runs `run` at once when asked, then at most once per `ms`: changes come in bursts (every
+ * streamed chunk), so asks made during the wait are folded into one more run when it ends.
+ * `stop` cancels the wait and forgets everything, so the same refresher can be asked again.
+ */
+export function throttledRefresh(run: () => void, ms: number): { refresh(): void; stop(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let queued = false;
+  const refresh = (): void => {
+    if (timer) {
+      queued = true;
+      return;
+    }
+    run();
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (queued) {
+        queued = false;
+        refresh();
+      }
+    }, ms);
+  };
+  const stop = (): void => {
+    clearTimeout(timer);
+    timer = undefined;
+    queued = false;
+  };
+  return { refresh, stop };
+}

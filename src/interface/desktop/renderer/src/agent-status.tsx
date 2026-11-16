@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CircleHelp, CircleX, Clock, Loader2, Search, TriangleAlert, Circle } from "lucide-react";
 import type { AgentState, AgentStatus, TaskWorkspace } from "../../shared/api.js";
@@ -15,6 +15,7 @@ import {
   tabLabel,
   tabOrder,
   terminalStatuses,
+  throttledRefresh,
 } from "./agent-status-model.js";
 
 /** Colour and icon for each state; the same ones the pill, tabs and rows use. */
@@ -52,33 +53,30 @@ export function useAgentStatus(
   terminals: WorkspaceTerminal[],
 ): AgentStatus[] {
   const [chats, setChats] = useState<AgentStatus[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const refresh = useCallback(() => {
-    // Changes come in bursts (every streamed chunk), so look at most every 300 ms.
-    if (timer.current) return;
-    timer.current = setTimeout(() => {
-      timer.current = undefined;
-      void window.kairo
-        .chatOverview()
-        .then(setChats)
-        .catch(() => {});
-    }, 300);
-  }, []);
   useEffect(() => {
-    refresh();
-    const offChat = window.kairo.onChatChanged(refresh);
-    const offSessions = window.kairo.onSessionsChanged(refresh);
+    // One refresher per mount. React in development mounts, unmounts and mounts again; state kept
+    // outside the effect would survive that and leave the second mount thinking a look is pending.
+    const look = throttledRefresh(() => {
+      void Promise.resolve()
+        .then(() => window.kairo.chatOverview())
+        .then(setChats)
+        // Kept in the console so a stale app (one built before this call existed) is easy to spot.
+        .catch((error: unknown) => console.warn("Kairo: agent status is unavailable.", error));
+    }, 300);
+    look.refresh();
+    const offChat = window.kairo.onChatChanged(look.refresh);
+    const offSessions = window.kairo.onSessionsChanged(look.refresh);
     // A stall is the absence of change, so look again now and then.
-    const every = setInterval(refresh, 10_000);
-    window.addEventListener("focus", refresh);
+    const every = setInterval(look.refresh, 10_000);
+    window.addEventListener("focus", look.refresh);
     return () => {
       offChat();
       offSessions();
       clearInterval(every);
-      window.removeEventListener("focus", refresh);
-      clearTimeout(timer.current);
+      window.removeEventListener("focus", look.refresh);
+      look.stop();
     };
-  }, [refresh]);
+  }, []);
 
   const seen = useRef(new Map<string, { state: AgentState; at: number }>());
   const inTerminals = useMemo(() => {

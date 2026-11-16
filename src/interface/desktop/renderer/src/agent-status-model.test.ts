@@ -9,6 +9,7 @@ import {
   matchesQuery,
   summarise,
   terminalStatuses,
+  throttledRefresh,
 } from "./agent-status-model.js";
 
 const item = (id: string, state: AgentStatus["state"], since: number): AgentStatus => ({
@@ -127,4 +128,34 @@ test("search matches every word, in any order, across name, project, agent and d
   assert.equal(matchesQuery(entry, "claude", "Claude"), true);
   assert.equal(matchesQuery(entry, "billing deploy"), false);
   assert.equal(matchesQuery({ ...entry, question: { text: "Use Stripe v3?" } }, "stripe"), true);
+});
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a refresh runs at once, a burst is folded into one more, and the last change is not missed", async () => {
+  let runs = 0;
+  const look = throttledRefresh(() => runs++, 40);
+  look.refresh();
+  assert.equal(runs, 1, "the first ask runs immediately");
+  for (let i = 0; i < 20; i++) look.refresh();
+  assert.equal(runs, 1, "asks during the wait do not run");
+  await pause(80);
+  assert.equal(runs, 2, "one more run follows the burst");
+  await pause(80);
+  assert.equal(runs, 2, "and nothing runs without a new ask");
+  look.stop();
+});
+
+test("a refresher that was stopped and used again still runs, as after a development remount", async () => {
+  let runs = 0;
+  const look = throttledRefresh(() => runs++, 40);
+  look.refresh();
+  // React's development double-mount cleans up while a wait is pending, then mounts again.
+  look.stop();
+  look.refresh();
+  assert.equal(runs, 2, "the second mount's first ask runs at once instead of being swallowed");
+  look.refresh();
+  await pause(80);
+  assert.equal(runs, 3, "and later asks still get through");
+  look.stop();
 });
