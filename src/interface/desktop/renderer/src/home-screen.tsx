@@ -382,166 +382,170 @@ export function HomeScreen({
   if (thread.messages.length || thread.live?.busy)
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <div
-          className="mx-auto flex min-h-0 w-full max-w-[740px] flex-1 flex-col gap-4 overflow-auto px-6 pt-8 pb-3"
-          role="log"
-          aria-label="Conversation"
-        >
-          {thread.messages.map((message) => (
-            <p
-              key={message.id}
-              className={cn(
-                "m-0 break-words whitespace-pre-wrap text-[15px] leading-7",
-                message.role === "user" && "max-w-[80%] self-end rounded-2xl bg-card px-4 py-2.5",
-                message.role === "notice" && "text-sm text-muted-foreground",
-                (message.role === "tool_call" || message.role === "permission") &&
-                  "text-sm text-muted-foreground",
-                message.role === "tool_call" &&
-                  "self-start rounded-lg border border-border px-3 py-1 font-mono text-[13px]",
-                message.role === "switch" &&
-                  "self-center rounded-full border border-border px-3 py-0.5 text-xs text-muted-foreground",
-              )}
-            >
-              {message.text}
-            </p>
-          ))}
-          {thread.tasks && thread.tasks.length > 0 && (
-            <div className="flex flex-col gap-2" role="list" aria-label="Tasks">
-              {thread.tasks.map((task) => (
-                <div
-                  key={task.id}
-                  role="listitem"
-                  className="flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-3"
-                >
-                  <div className="flex items-baseline gap-2">
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                      {task.title}
-                    </span>
-                    <span
-                      className={cn(
-                        "shrink-0 text-xs text-muted-foreground",
-                        task.status === "waiting" && "text-warning",
-                        task.status === "completed" && "text-positive",
-                        task.status === "failed" && "text-destructive",
-                      )}
-                    >
-                      {taskLabel[task.status]}
-                    </span>
-                    {onOpenRecent && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 px-2 text-xs"
-                        onClick={() => onOpenRecent(task.childChatId)}
+        {/* The scrolling part spans the window, so its scrollbar sits at the window's edge; the
+            conversation inside it stays in a centred column. */}
+        <div className="min-h-0 flex-1 overflow-auto" role="log" aria-label="Conversation">
+          <div className="mx-auto flex w-full max-w-[740px] flex-col gap-4 px-6 pt-8 pb-3">
+            {thread.messages.map((message) => (
+              <p
+                key={message.id}
+                className={cn(
+                  "m-0 break-words whitespace-pre-wrap text-[15px] leading-7",
+                  message.role === "user" && "max-w-[80%] self-end rounded-2xl bg-card px-4 py-2.5",
+                  message.role === "notice" && "text-sm text-muted-foreground",
+                  (message.role === "tool_call" || message.role === "permission") &&
+                    "text-sm text-muted-foreground",
+                  message.role === "tool_call" &&
+                    "self-start rounded-lg border border-border px-3 py-1 font-mono text-[13px]",
+                  message.role === "switch" &&
+                    "self-center rounded-full border border-border px-3 py-0.5 text-xs text-muted-foreground",
+                )}
+              >
+                {message.text}
+              </p>
+            ))}
+            {thread.tasks && thread.tasks.length > 0 && (
+              <div className="flex flex-col gap-2" role="list" aria-label="Tasks">
+                {thread.tasks.map((task) => (
+                  <div
+                    key={task.id}
+                    role="listitem"
+                    className="flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-3"
+                  >
+                    <div className="flex items-baseline gap-2">
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                        {task.title}
+                      </span>
+                      <span
+                        className={cn(
+                          "shrink-0 text-xs text-muted-foreground",
+                          task.status === "waiting" && "text-warning",
+                          task.status === "completed" && "text-positive",
+                          task.status === "failed" && "text-destructive",
+                        )}
                       >
-                        Open
-                      </Button>
+                        {taskLabel[task.status]}
+                      </span>
+                      {onOpenRecent && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-xs"
+                          onClick={() => onOpenRecent(task.childChatId)}
+                        >
+                          Open
+                        </Button>
+                      )}
+                    </div>
+                    {task.summary && (
+                      <p className="m-0 line-clamp-3 text-sm whitespace-pre-wrap text-muted-foreground">
+                        {task.summary}
+                      </p>
+                    )}
+                    {task.pending && (
+                      <div
+                        className="flex flex-col gap-2"
+                        role="group"
+                        aria-label="Approval needed"
+                      >
+                        <span className="text-sm">{task.pending.title}</span>
+                        <div className="flex flex-wrap gap-2">
+                          {task.pending.options.map((option) => (
+                            <Button
+                              key={option.id}
+                              size="sm"
+                              variant={option.kind.startsWith("allow") ? "default" : "outline"}
+                              onClick={() =>
+                                void window.kairo.answerChat(
+                                  task.childChatId,
+                                  task.pending!.id,
+                                  option.id,
+                                )
+                              }
+                            >
+                              {option.name}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
-                  {task.summary && (
-                    <p className="m-0 line-clamp-3 text-sm whitespace-pre-wrap text-muted-foreground">
-                      {task.summary}
-                    </p>
-                  )}
-                  {task.pending && (
-                    <div className="flex flex-col gap-2" role="group" aria-label="Approval needed">
-                      <span className="text-sm">{task.pending.title}</span>
-                      <div className="flex flex-wrap gap-2">
-                        {task.pending.options.map((option) => (
-                          <Button
-                            key={option.id}
-                            size="sm"
-                            variant={option.kind.startsWith("allow") ? "default" : "outline"}
-                            onClick={() =>
-                              void window.kairo.answerChat(
-                                task.childChatId,
-                                task.pending!.id,
-                                option.id,
-                              )
-                            }
-                          >
-                            {option.name}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          {thread.live?.text && (
-            <p className="m-0 break-words whitespace-pre-wrap text-[15px] leading-7">
-              {thread.live.text}
-            </p>
-          )}
-          {thread.live?.permission && (
-            <div
-              className="flex flex-col gap-3 self-start rounded-2xl border border-border bg-card px-4 py-3"
-              role="group"
-              aria-label="Permission request"
-            >
-              <span className="text-sm">{thread.live.permission.title}</span>
-              <div className="flex flex-wrap gap-2">
-                {thread.live.permission.options.map((option) => (
-                  <Button
-                    key={option.id}
-                    size="sm"
-                    variant={option.kind.startsWith("allow") ? "default" : "outline"}
-                    onClick={() =>
-                      chatId &&
-                      void window.kairo.answerChat(chatId, thread.live!.permission!.id, option.id)
-                    }
-                  >
-                    {option.name}
-                  </Button>
                 ))}
               </div>
-            </div>
-          )}
-          {thread.live?.question && (
-            <div
-              className="flex flex-col gap-3 self-start rounded-2xl border border-border bg-card px-4 py-3"
-              role="group"
-              aria-label="Question from the agent"
-            >
-              <span className="text-sm">{thread.live.question.text}</span>
-              {thread.live.question.options?.length ? (
+            )}
+            {thread.live?.text && (
+              <p className="m-0 break-words whitespace-pre-wrap text-[15px] leading-7">
+                {thread.live.text}
+              </p>
+            )}
+            {thread.live?.permission && (
+              <div
+                className="flex flex-col gap-3 self-start rounded-2xl border border-border bg-card px-4 py-3"
+                role="group"
+                aria-label="Permission request"
+              >
+                <span className="text-sm">{thread.live.permission.title}</span>
                 <div className="flex flex-wrap gap-2">
-                  {thread.live.question.options.map((option) => (
+                  {thread.live.permission.options.map((option) => (
                     <Button
-                      key={option}
+                      key={option.id}
                       size="sm"
-                      variant="outline"
+                      variant={option.kind.startsWith("allow") ? "default" : "outline"}
                       onClick={() =>
-                        chatId && void window.kairo.sendChat(chatId, option, agent?.id)
+                        chatId &&
+                        void window.kairo.answerChat(chatId, thread.live!.permission!.id, option.id)
                       }
                     >
-                      {option}
+                      {option.name}
                     </Button>
                   ))}
                 </div>
-              ) : (
-                <span className="text-xs text-muted-foreground">Type your answer below.</span>
+              </div>
+            )}
+            {thread.live?.question && (
+              <div
+                className="flex flex-col gap-3 self-start rounded-2xl border border-border bg-card px-4 py-3"
+                role="group"
+                aria-label="Question from the agent"
+              >
+                <span className="text-sm">{thread.live.question.text}</span>
+                {thread.live.question.options?.length ? (
+                  <div className="flex flex-wrap gap-2">
+                    {thread.live.question.options.map((option) => (
+                      <Button
+                        key={option}
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          chatId && void window.kairo.sendChat(chatId, option, agent?.id)
+                        }
+                      >
+                        {option}
+                      </Button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-xs text-muted-foreground">Type your answer below.</span>
+                )}
+              </div>
+            )}
+            {thread.live?.busy &&
+              !thread.live.text &&
+              !thread.live.permission &&
+              !thread.live.question && (
+                <p className="m-0 text-sm text-muted-foreground">
+                  {thread.live.starting
+                    ? "Starting the agent. The first time can take a minute or two while it is set up…"
+                    : "Working…"}
+                </p>
               )}
-            </div>
-          )}
-          {thread.live?.busy &&
-            !thread.live.text &&
-            !thread.live.permission &&
-            !thread.live.question && (
-              <p className="m-0 text-sm text-muted-foreground">
-                {thread.live.starting
-                  ? "Starting the agent. The first time can take a minute or two while it is set up…"
-                  : "Working…"}
+            {sendError && (
+              <p role="alert" className="m-0 text-sm text-destructive">
+                {sendError}
               </p>
             )}
-          {sendError && (
-            <p role="alert" className="m-0 text-sm text-destructive">
-              {sendError}
-            </p>
-          )}
-          <div ref={end} />
+            <div ref={end} />
+          </div>
         </div>
         <div className="mx-auto w-full max-w-[740px] px-6 pt-2 pb-5">{composer}</div>
       </div>
