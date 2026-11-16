@@ -2,9 +2,9 @@
 
 ![Kairo chat with an agent that split a refactor into three tasks, each in its own worktree](docs/assets/kairo-chat.png)
 
-_A chat that handed a refactor to three tasks: one done, one working, one waiting for approval. Demo data with a fixture agent._
+_A chat that handed a refactor to three tasks (an opt-in feature): one done, one working, one waiting for approval. Demo data with a fixture agent._
 
-Kairo is a local desktop app for coding agents. Run Codex, Claude, OpenCode, Pi or another installed agent in a normal terminal, or chat with Claude directly in Kairo, switch between tabs, and review Git changes beside your work. An agent can also split a big job into tasks that run in their own Git worktrees while you watch. It is deliberately small: few controls, with rare actions kept in the command palette.
+Kairo is a local desktop app for coding agents. Run Codex, Claude, OpenCode, Pi or another installed agent in a normal terminal, or chat with Claude directly in Kairo, switch between tabs, and review Git changes beside your work. Opt in to an experimental tool server and an agent can also split a big job into tasks that run in their own Git worktrees while you watch. It is deliberately small: few controls, with rare actions kept in the command palette.
 
 Kairo manages projects, task workspaces, terminal sessions and chats. Each agent CLI owns its models, authentication, conversation and approvals. There is no built-in model engine or API-key settings page. Chat and delegation talk to the agent you already have installed.
 
@@ -53,7 +53,7 @@ The first start can take a minute or two while the adapter is fetched with `npx`
 
 ## Delegating to tasks
 
-Every chat's agent is given a small local tool server, named `kairo`, so it can hand work to other chats:
+This is **off by default**, because agents such as Claude already split work on their own. Start Kairo with `KAIRO_ORCHESTRATOR=1` (for example `KAIRO_ORCHESTRATOR=1 pnpm desktop:dev`) and every chat's agent is given a small local tool server, named `kairo`, so it can hand work to other chats:
 
 | Tool                        | What it does                                                                                                                    |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |

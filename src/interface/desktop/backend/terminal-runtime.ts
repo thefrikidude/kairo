@@ -157,6 +157,8 @@ export async function createTerminalDesktopRuntime(
       return (await agents.refresh()).map(({ id, name, installed }) => ({ id, name, installed }));
     },
     changed: (id) => emit("chat:changed", id),
+    // Agents can already split work on their own, so Kairo's tool server is opt-in for now.
+    enabled: process.env.KAIRO_ORCHESTRATOR === "1",
   });
   const chats: AcpChats =
     options.chats ??

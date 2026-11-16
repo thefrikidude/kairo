@@ -68,6 +68,8 @@ export class Orchestrator {
       agents(): Promise<{ id: string; name: string; installed: boolean }[]>;
       changed(chatId: string): void;
       maxChildren?: number;
+      /** Off unless asked for: agents are only given the tool server when this is true. */
+      enabled?: boolean;
     },
   ) {
     this.server = new McpServer(this.tools(), (token) => this.authenticate(token));
@@ -75,6 +77,7 @@ export class Orchestrator {
 
   /** The tool server for one chat's agent session, or none for a chat that may not delegate. */
   async open(chatId: string): Promise<AcpMcpServer[]> {
+    if (!this.deps.enabled) return [];
     // Any workspace's chat may orchestrate, but a task's own chat may not (no nested delegation).
     const chat = this.deps.store.workspace(chatId);
     if (!chat || chat.parentChatId) return [];

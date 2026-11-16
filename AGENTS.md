@@ -58,6 +58,9 @@ Only the main window is trusted for IPC. Keep it that way.
   items only, never streamed deltas. ACP has no replay cursor, so this journal is the source of truth.
 - `localStorage` is for UI-only preferences (theme, widths, collapsed sections). Anything the
   backend or a future daemon needs goes in SQLite.
+- The `kairo` MCP tool server (`src/infrastructure/orchestrator`) is only given to agents when
+  `KAIRO_ORCHESTRATOR=1`; its tests switch it on directly. Task cards and nesting show only when a
+  chat has tasks.
 - Schema changes are numbered migrations tracked by `PRAGMA user_version` in
   `sqlite-terminal-session-store.ts`. Add a migration instead of an ad hoc `ALTER TABLE` check, and
   add a test that opens a legacy database.

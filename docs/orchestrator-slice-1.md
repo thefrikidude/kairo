@@ -1,6 +1,6 @@
 # Orchestrator, slice 1
 
-Status: built (see "As built" at the end). Written 16 November 2026 after reading t3code's
+Status: built, and **off by default** (set `KAIRO_ORCHESTRATOR=1` to give agents the tool server; see "As built" at the end). Written 16 November 2026 after reading t3code's
 `docs/orchestration-v2/orchestrator-mcp-server.md` (checked out under `~/Computer-Science/open-source/t3code`).
 
 ## Idea

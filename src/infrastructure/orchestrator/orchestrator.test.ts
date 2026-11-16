@@ -50,6 +50,7 @@ async function setup(maxChildren?: number) {
     ],
     changed: () => {},
     maxChildren,
+    enabled: true,
   });
   const chats: AcpChats = new AcpChats({
     append: (id, events, agentId) => store.appendChat(id, events, agentId),
@@ -420,5 +421,40 @@ test("a chat in a project workspace can delegate too, not only chats on this com
     assert.deepEqual(await orchestrator.open(makeChat("kid", project.id).id), []);
   } finally {
     await done();
+  }
+});
+
+test("agents are given no tool server unless it is switched on", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kairo-orchestrator-off-"));
+  const store = await SqliteTerminalSessionStore.open(join(dir, "kairo.sqlite"));
+  try {
+    mkdirSync(join(dir, "chat"));
+    const chat = store.registerWorkspace({
+      repositoryPath: dir,
+      directory: join(dir, "chat"),
+      kind: "folder",
+      managed: false,
+      chat: true,
+    });
+    const make = (enabled?: boolean) =>
+      new Orchestrator({
+        store,
+        chats: () => {
+          throw new Error("not used");
+        },
+        createChild: () => ({ id: "x", directory: dir }),
+        agents: async () => [],
+        changed: () => {},
+        enabled,
+      });
+    const off = make();
+    assert.deepEqual(await off.open(chat.id), []);
+    off.close();
+    const on = make(true);
+    assert.equal((await on.open(chat.id)).length, 1);
+    on.close();
+  } finally {
+    store.close();
+    await rm(dir, { recursive: true, force: true });
   }
 });
