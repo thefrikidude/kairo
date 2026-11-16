@@ -1,3 +1,4 @@
+import { UsageChip } from "./usage-chip.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Folder, FolderOpen } from "lucide-react";
 import { Button } from "./components/ui/button.js";
@@ -374,6 +375,7 @@ export function HomeScreen({
                 </SelectContent>
               </Select>
             ))}
+          <UsageChip agentId={agent?.id} agentName={agent?.name ?? ""} />
           <Select
             value={agent?.id ?? ""}
             disabled={pending || !agents.length}
