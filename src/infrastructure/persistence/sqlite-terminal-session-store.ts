@@ -169,6 +169,16 @@ export class SqliteTerminalSessionStore {
           db.pragma("user_version = 7");
         })();
       }
+      if ((db.pragma("user_version", { simple: true }) as number) < 8) {
+        db.transaction(() => {
+          // The model and effort a user last picked for each agent; a new chat starts with them.
+          db.exec(`CREATE TABLE agent_choices (
+              agent_id TEXT NOT NULL, config_id TEXT NOT NULL, value TEXT NOT NULL,
+              PRIMARY KEY (agent_id, config_id)
+            );`);
+          db.pragma("user_version = 8");
+        })();
+      }
       db.pragma("foreign_keys=ON");
       return new SqliteTerminalSessionStore(db);
     } catch (error) {
@@ -448,6 +458,26 @@ export class SqliteTerminalSessionStore {
         "INSERT INTO agent_config(agent_id, config_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(agent_id) DO UPDATE SET config_json=excluded.config_json, updated_at=excluded.updated_at",
       )
       .run(agentId, JSON.stringify(options), Date.now());
+  }
+  /** When this agent's settings were last read from it, so they are only looked up again when old. */
+  agentConfigAge(agentId: string): number | undefined {
+    const row = this.db
+      .prepare("SELECT updated_at FROM agent_config WHERE agent_id=?")
+      .get(agentId) as { updated_at: number } | undefined;
+    return row ? Date.now() - row.updated_at : undefined;
+  }
+  agentChoices(agentId: string): Record<string, string> {
+    const rows = this.db
+      .prepare("SELECT config_id, value FROM agent_choices WHERE agent_id=?")
+      .all(agentId) as { config_id: string; value: string }[];
+    return Object.fromEntries(rows.map((row) => [row.config_id, row.value]));
+  }
+  saveAgentChoice(agentId: string, configId: string, value: string): void {
+    this.db
+      .prepare(
+        "INSERT INTO agent_choices(agent_id, config_id, value) VALUES (?, ?, ?) ON CONFLICT(agent_id, config_id) DO UPDATE SET value=excluded.value",
+      )
+      .run(agentId, configId, value);
   }
   /** Commands an agent offered before: those for this folder, else any it offered anywhere. */
   agentCommands(agentId: string, directory: string): ChatCommand[] | undefined {

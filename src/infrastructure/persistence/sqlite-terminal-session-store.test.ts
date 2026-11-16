@@ -274,13 +274,16 @@ test("tasks and parent links are added to a version 4 database, and survive a re
   // Put the database back to how version 4 left it.
   const legacy = new Database(path);
   legacy.exec(
-    `DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
+    `DROP TABLE agent_choices; DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
   );
   legacy.pragma("user_version = 4");
   legacy.close();
   store = await SqliteTerminalSessionStore.open(path);
   try {
     assert.equal(store.chatThread(parent.id).events[0]?.text, "keep me");
+    store.saveAgentChoice("codex", "model", "gpt-6-luna");
+    store.saveAgentChoice("codex", "model", "gpt-5.6-luna");
+    assert.deepEqual(store.agentChoices("codex"), { model: "gpt-5.6-luna" });
     const child = make(join(root, "child"), parent.id);
     const task = store.createTask({
       id: "t1",

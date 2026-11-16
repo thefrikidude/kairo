@@ -113,6 +113,9 @@ export class AcpChats {
       /** The settings this agent offered at its last start, shown until its process has started. */
       cachedConfig?(agentId: string): ChatConfigOption[] | undefined;
       saveConfigOptions?(agentId: string, options: ChatConfigOption[]): void;
+      /** The model and effort last picked for this agent, which a new chat starts with. */
+      agentChoices?(agentId: string): Record<string, string>;
+      saveAgentChoice?(agentId: string, configId: string, value: string): void;
       /** A tool call started or changed; keep its latest state. */
       saveTool?(chatId: string, call: ChatToolCall): void;
       saveCommands?(
@@ -247,7 +250,7 @@ export class AcpChats {
     const entry = this.entry(chatId);
     if (entry.live.busy) throw new Error("The agent is still replying. Stop it or wait.");
     if (entry.agentId && entry.agentId !== agentId) this.reset(entry, chatId);
-    entry.agentId = agentId;
+    this.adopt(entry, agentId);
     entry.live = { busy: true, starting: !entry.session, text: "" };
     entry.stopped = false;
     entry.failure = undefined;
@@ -324,7 +327,7 @@ export class AcpChats {
     const agentCommand = this.deps.command(agentId);
     if (!agentCommand) return false;
     if (entry.agentId && entry.agentId !== agentId) this.reset(entry, chatId);
-    entry.agentId = agentId;
+    this.adopt(entry, agentId);
     entry.directory = directory;
     const session = await this.ensure(chatId, entry, agentCommand, directory, agentId);
     const option = session.config.find((item) => item.id === command.configId);
@@ -347,7 +350,7 @@ export class AcpChats {
     const entry = this.entry(chatId);
     if (entry.live.busy || entry.session || entry.starting) return;
     if (entry.agentId && entry.agentId !== agentId) this.reset(entry, chatId);
-    entry.agentId = agentId;
+    this.adopt(entry, agentId);
     entry.directory = directory;
     // What the agent offered last time can be shown while it starts.
     if (this.commands(chatId) || this.config(chatId)) this.changed(chatId, true);
@@ -406,6 +409,15 @@ export class AcpChats {
     const entry = this.entries.get(chatId);
     if (entry) this.reset(entry, chatId);
     this.entries.delete(chatId);
+  }
+
+  /** Sets the entry's agent. A chat that has picked nothing yet starts with this agent's last picks. */
+  private adopt(entry: Entry, agentId: string): void {
+    // What was picked on another agent's settings means nothing on this one.
+    if (entry.agentId && entry.agentId !== agentId) entry.chosen = {};
+    entry.agentId = agentId;
+    for (const [id, value] of Object.entries(this.deps.agentChoices?.(agentId) ?? {}))
+      if (!(id in entry.chosen)) entry.chosen[id] = value;
   }
 
   private entry(chatId: string): Entry {

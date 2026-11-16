@@ -180,6 +180,9 @@ export async function createTerminalDesktopRuntime(
       stallMs: Number(process.env.KAIRO_STALL_MS) || undefined,
       saveTool: (id, call) => store.saveToolCall(id, call),
       cachedConfig: (agentId) => store.agentConfig(agentId),
+      agentChoices: (agentId) => store.agentChoices(agentId),
+      saveAgentChoice: (agentId, configId, value) =>
+        store.saveAgentChoice(agentId, configId, value),
       saveConfigOptions: (agentId, options) => store.saveAgentConfig(agentId, options),
       // A chat's folder is private and new for every chat, so chats share one list per agent;
       // a project's commands can differ, so those are kept per project.
