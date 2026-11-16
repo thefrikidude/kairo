@@ -274,7 +274,7 @@ test("tasks and parent links are added to a version 4 database, and survive a re
   // Put the database back to how version 4 left it.
   const legacy = new Database(path);
   legacy.exec(
-    `DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
+    `DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
   );
   legacy.pragma("user_version = 4");
   legacy.close();
@@ -310,6 +310,32 @@ test("tasks and parent links are added to a version 4 database, and survive a re
     store.deleteChat(parent.id);
     assert.equal(store.task("t1"), undefined);
     assert.equal(store.workspace(child.id)?.parentChatId, undefined);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an agent's settings are remembered so a chat can show them before the agent starts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-agent-config-"));
+  const path = join(root, "state.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    assert.equal(store.agentConfig("claude"), undefined);
+    const options = [
+      {
+        id: "model",
+        name: "Model",
+        current: "sonnet",
+        values: [{ value: "sonnet", name: "Sonnet" }],
+      },
+    ];
+    store.saveAgentConfig("claude", options);
+    store.saveAgentConfig("claude", [{ ...options[0]!, current: "haiku" }]);
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.equal(store.agentConfig("claude")?.[0]?.current, "haiku");
+    assert.equal(store.agentConfig("codex"), undefined);
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });

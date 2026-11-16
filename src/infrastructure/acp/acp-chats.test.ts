@@ -9,7 +9,10 @@ const fixture = {
   args: [fileURLToPath(new URL("./fixture-agent.js", import.meta.url))],
 };
 
-function harness(memory: { sessionId?: string; config: Record<string, string> } = { config: {} }) {
+function harness(
+  memory: { sessionId?: string; config: Record<string, string> } = { config: {} },
+  extra: Partial<ConstructorParameters<typeof AcpChats>[0]> = {},
+) {
   const saved: { kind: string; text: string }[] = [];
   const changes: string[] = [];
   const chats = new AcpChats({
@@ -22,6 +25,7 @@ function harness(memory: { sessionId?: string; config: Record<string, string> } 
     },
     changed: (id) => changes.push(id),
     command: (agentId) => (agentId === "fixture" ? fixture : undefined),
+    ...extra,
   });
   const settled = async () => {
     for (let wait = 0; wait < 200 && chats.live("c1"); wait++)
@@ -406,4 +410,71 @@ test("an agent without an ACP adapter is not supported", async () => {
   const { chats } = harness();
   assert.equal(chats.supports("codex"), false);
   await assert.rejects(chats.send("c1", tmpdir(), "codex", "hi"), /cannot chat in Kairo yet/);
+});
+
+const offered = [
+  {
+    id: "model",
+    name: "Model",
+    category: "model",
+    current: "fast",
+    values: [
+      { value: "fast", name: "Fast" },
+      { value: "smart", name: "Smart" },
+    ],
+  },
+  {
+    id: "mode",
+    name: "Mode",
+    category: "mode",
+    current: "default",
+    values: [
+      { value: "default", name: "Manual" },
+      { value: "plan", name: "Plan" },
+    ],
+  },
+];
+
+test("an agent's settings show before it has started, with this chat's own choices", async () => {
+  const saved: string[] = [];
+  const { chats, settled } = harness(
+    { config: { model: "smart" } },
+    {
+      cachedConfig: () => offered,
+      saveConfigOptions: (agentId) => saved.push(agentId),
+    },
+  );
+  try {
+    assert.equal(chats.config("c1"), undefined, "nothing is known before the chat is opened");
+    chats.prepare("c1", tmpdir(), "fixture");
+    const early = chats.config("c1");
+    assert.deepEqual(
+      early?.map((option) => [option.id, option.current]),
+      [
+        ["model", "smart"],
+        ["mode", "default"],
+      ],
+    );
+    // Once the agent is up its own list takes over, and what it offered is saved for next time.
+    while (!saved.length) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(saved, ["fixture"]);
+    await settled();
+  } finally {
+    chats.close();
+  }
+});
+
+test("a setting picked while the agent is starting is applied once it is up", async () => {
+  const { chats, settled } = harness({ config: {} }, { cachedConfig: () => offered });
+  try {
+    chats.prepare("c1", tmpdir(), "fixture");
+    await chats.setConfig("c1", "model", "smart");
+    assert.equal(chats.config("c1")?.find((option) => option.id === "model")?.current, "smart");
+    await assert.rejects(() => chats.setConfig("c1", "model", "nope"), /not running yet/);
+    await chats.send("c1", tmpdir(), "fixture", "which model");
+    await settled();
+    assert.equal(chats.config("c1")?.find((option) => option.id === "model")?.current, "smart");
+  } finally {
+    chats.close();
+  }
 });

@@ -3,7 +3,7 @@ import type { ProjectPreferences, WorkspaceOperation } from "../../domain/task-w
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import type { TaskWorkspace } from "../../domain/task-workspace.js";
-import type { ChatCommand, ChatEvent, ChatThread } from "../../domain/chat.js";
+import type { ChatCommand, ChatConfigOption, ChatEvent, ChatThread } from "../../domain/chat.js";
 import type { DelegatedTask, TaskStatus } from "../../domain/delegation.js";
 import type { NativeAgentSession, TerminalSession } from "../../domain/terminal-agent.js";
 import { agentDefinition, normalizeNativeSession } from "../agents/terminal-agent-catalog.js";
@@ -136,6 +136,16 @@ export class SqliteTerminalSessionStore {
               ON delegated_tasks(parent_chat_id, request_id) WHERE request_id IS NOT NULL;
             CREATE INDEX delegated_tasks_child ON delegated_tasks(child_chat_id);`);
           db.pragma("user_version = 5");
+        })();
+      }
+      if ((db.pragma("user_version", { simple: true }) as number) < 6) {
+        db.transaction(() => {
+          // The settings (model, mode, ...) an agent offered at its last start, so a chat can show
+          // its pickers before the agent process has started.
+          db.exec(`CREATE TABLE agent_config (
+              agent_id TEXT PRIMARY KEY, config_json TEXT NOT NULL, updated_at INTEGER NOT NULL
+            );`);
+          db.pragma("user_version = 6");
         })();
       }
       db.pragma("foreign_keys=ON");
@@ -299,6 +309,25 @@ export class SqliteTerminalSessionStore {
         createdAt: Number(row.created_at),
       })),
     };
+  }
+  /** The settings an agent offered at its last start, if it has started before. */
+  agentConfig(agentId: string): ChatConfigOption[] | undefined {
+    const row = this.db
+      .prepare("SELECT config_json FROM agent_config WHERE agent_id=?")
+      .get(agentId) as { config_json: string } | undefined;
+    if (!row) return undefined;
+    try {
+      return JSON.parse(row.config_json) as ChatConfigOption[];
+    } catch {
+      return undefined;
+    }
+  }
+  saveAgentConfig(agentId: string, options: ChatConfigOption[]): void {
+    this.db
+      .prepare(
+        "INSERT INTO agent_config(agent_id, config_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(agent_id) DO UPDATE SET config_json=excluded.config_json, updated_at=excluded.updated_at",
+      )
+      .run(agentId, JSON.stringify(options), Date.now());
   }
   /** Commands an agent offered before: those for this folder, else any it offered anywhere. */
   agentCommands(agentId: string, directory: string): ChatCommand[] | undefined {

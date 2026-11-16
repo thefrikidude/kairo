@@ -73,6 +73,9 @@ export class AcpChats {
         agentId: string,
         directory: string,
       ): ChatCommand[] | undefined;
+      /** The settings this agent offered at its last start, shown until its process has started. */
+      cachedConfig?(agentId: string): ChatConfigOption[] | undefined;
+      saveConfigOptions?(agentId: string, options: ChatConfigOption[]): void;
       saveCommands?(
         chatId: string,
         agentId: string,
@@ -155,7 +158,15 @@ export class AcpChats {
   /** The agent's settings (model and so on), once its process is running. */
   config(chatId: string): ChatConfigOption[] | undefined {
     const entry = this.entries.get(chatId);
-    return entry?.session?.config ?? entry?.config;
+    const live = entry?.session?.config ?? entry?.config;
+    if (live || !entry?.agentId) return live;
+    // Not started yet: the settings from the agent's last start, with this chat's own choices.
+    return this.deps.cachedConfig?.(entry.agentId)?.map((option) => {
+      const chosen = entry.chosen[option.id];
+      return chosen && option.values.some((item) => item.value === chosen)
+        ? { ...option, current: chosen }
+        : option;
+    });
   }
 
   /**
@@ -235,7 +246,7 @@ export class AcpChats {
     entry.agentId = agentId;
     entry.directory = directory;
     // What the agent offered last time can be shown while it starts.
-    if (this.commands(chatId)) this.changed(chatId, true);
+    if (this.commands(chatId) || this.config(chatId)) this.changed(chatId, true);
     this.ensure(chatId, entry, command, directory, agentId).then(
       () => this.changed(chatId, true),
       () => {
@@ -247,8 +258,18 @@ export class AcpChats {
 
   async setConfig(chatId: string, configId: string, value: string): Promise<void> {
     const entry = this.entries.get(chatId);
-    if (!entry?.session) throw new Error("The agent is not running yet.");
+    if (!entry) throw new Error("The agent is not running yet.");
     if (entry.live.busy) throw new Error("Wait for the agent to finish replying first.");
+    if (!entry.session) {
+      // Picked while the agent is still starting: remember it, and it is applied once it is up.
+      const known = this.config(chatId)?.find((option) => option.id === configId);
+      if (!known?.values.some((item) => item.value === value))
+        throw new Error("The agent is not running yet.");
+      entry.chosen[configId] = value;
+      this.deps.saveConfig?.(chatId, entry.chosen);
+      this.changed(chatId, true);
+      return;
+    }
     entry.config = await entry.session.setConfig(configId, value);
     entry.chosen[configId] = value;
     this.deps.saveConfig?.(chatId, entry.chosen);
@@ -332,6 +353,8 @@ export class AcpChats {
       // conversation that was never started, so saving an empty one would lose the real one.
       entry.lostContext =
         earlier && !session.resumed ? (session.resumeProblem ?? "no reason given") : undefined;
+      // What the agent offers on its own, before this chat's choices are applied on top.
+      this.deps.saveConfigOptions?.(agentId, session.config);
       for (const [id, value] of Object.entries(entry.chosen)) {
         const option = session.config.find((item) => item.id === id);
         if (option && option.current !== value) await session.setConfig(id, value).catch(() => {});

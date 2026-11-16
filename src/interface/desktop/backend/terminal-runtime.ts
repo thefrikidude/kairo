@@ -155,6 +155,8 @@ export async function createTerminalDesktopRuntime(
       loadState: (id) => store.chatAgentState(id),
       saveSession: (id, agentId, sessionId) => store.saveChatAgentSession(id, agentId, sessionId),
       saveConfig: (id, config) => store.saveChatConfig(id, config),
+      cachedConfig: (agentId) => store.agentConfig(agentId),
+      saveConfigOptions: (agentId, options) => store.saveAgentConfig(agentId, options),
       // A chat's folder is private and new for every chat, so chats share one list per agent;
       // a project's commands can differ, so those are kept per project.
       cachedCommands: (id, agentId, directory) =>
