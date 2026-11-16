@@ -71,6 +71,30 @@ const commands = {
       );
     return { matches: count };
   },
+  // A real mouse click at the middle of an element (trusted input events, unlike `click`), for
+  // behaviour that depends on how the browser treats a real pointer, such as focus rings.
+  tap: async (body) => {
+    const window = target(body);
+    const box = await window.webContents.executeJavaScript(`(() => {
+      const wanted = ${JSON.stringify(body.text ?? null)};
+      const node = [...document.querySelectorAll(${JSON.stringify(body.selector)})].find(
+        (item) => wanted === null || item.textContent.replace(/\\s+/g, " ").trim() === wanted,
+      );
+      if (!node) return null;
+      const rect = node.getBoundingClientRect();
+      return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
+    })()`);
+    if (!box) throw new Error(`No element matches ${body.selector}.`);
+    window.show();
+    // Page zoom scales what the page reports, and input events use window pixels.
+    const zoom = window.webContents.getZoomFactor();
+    const x = Math.round(box.x * zoom);
+    const y = Math.round(box.y * zoom);
+    window.webContents.sendInputEvent({ type: "mouseMove", x, y });
+    window.webContents.sendInputEvent({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    window.webContents.sendInputEvent({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    return { x, y };
+  },
   key: async (body) => {
     const window = target(body);
     window.webContents.sendInputEvent({

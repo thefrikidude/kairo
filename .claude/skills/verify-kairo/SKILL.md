@@ -48,16 +48,17 @@ changes are not in the running app: rebuild and relaunch.
 Drive the UI through stable handles: ARIA labels, roles and the class names listed in each feature
 file. Never use coordinates.
 
-| Need          | Command                                                                                                  |
-| ------------- | -------------------------------------------------------------------------------------------------------- |
-| Click         | `click '<selector>' [--text 'exact visible text']`                                                       |
-| Read          | `text '<selector>'`, or `eval '<js>'` for anything structured                                            |
-| Wait          | `wait '<js expression>' [--timeout ms]`, never `sleep`                                                   |
-| Agents        | `start-session <alias>`, `wait-agent <alias> --state working\|idle`, `agent-write <alias> <file> <text>` |
-| Outside edits | `fs-write <path> <text>`, `fs-rm <path>` (inside the run's project only)                                 |
-| Windows       | `windows`, then add `--window N` to eval, click, wait, key, screenshot                                   |
-| Keys          | `key Escape` (focus the element first with `eval`, because Esc inside a terminal belongs to the CLI)     |
-| Workspace     | `select-workspace shared\|plain`                                                                         |
+| Need          | Command                                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Click         | `click '<selector>' [--text 'exact visible text']`                                                                 |
+| Real click    | `tap '<selector>' [--text '…']`, a trusted mouse click, for focus rings, hover and menus that `click` cannot reach |
+| Read          | `text '<selector>'`, or `eval '<js>'` for anything structured                                                      |
+| Wait          | `wait '<js expression>' [--timeout ms]`, never `sleep`                                                             |
+| Agents        | `start-session <alias>`, `wait-agent <alias> --state working\|idle`, `agent-write <alias> <file> <text>`           |
+| Outside edits | `fs-write <path> <text>`, `fs-rm <path>` (inside the run's project only)                                           |
+| Windows       | `windows`, then add `--window N` to eval, click, wait, key, screenshot                                             |
+| Keys          | `key Escape` (focus the element first with `eval`, because Esc inside a terminal belongs to the CLI)               |
+| Workspace     | `select-workspace shared\|plain`                                                                                   |
 
 `window.kairo` is the app's own API in the page, so `eval` can read state such as
 `window.kairo.bootstrap()`. Use it to read, not to skip the user path: perform the action by

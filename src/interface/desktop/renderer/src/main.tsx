@@ -7,6 +7,22 @@ import "./tailwind.css";
 // Lets styles clear the macOS traffic lights, which sit over the top bar.
 if (/Mac/.test(navigator.platform)) document.documentElement.classList.add("mac-inset");
 
+// Focus rings show only while the keyboard is in use (see tailwind.css), so a click never leaves
+// one behind. Keys that only hold a modifier do not count.
+document.documentElement.dataset.input = "pointer";
+const input = (value: "keyboard" | "pointer") => {
+  if (document.documentElement.dataset.input !== value)
+    document.documentElement.dataset.input = value;
+};
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if (!["Shift", "Control", "Alt", "Meta", "CapsLock"].includes(event.key)) input("keyboard");
+  },
+  true,
+);
+document.addEventListener("pointerdown", () => input("pointer"), true);
+
 // Electron places drag regions wrongly while the page is zoomed, which would swallow clicks on the
 // top bar's buttons, so the top bar stops being a CSS drag area then. The main process moves the
 // window instead, from the cursor's screen position, so dragging still works at any zoom.

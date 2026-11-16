@@ -321,6 +321,7 @@ if (!command || command === "help") {
   eval '<js>' [--window N]        run JavaScript in a window and print the result
   text '<selector>'               print the visible text of the first match
   click '<selector>' [--text T]   click the first match (optionally with exact text T)
+  tap '<selector>' [--text T]     a real mouse click at its centre (trusted input: focus, hover)
   wait '<js>' [--timeout ms]      wait until the expression is truthy
   key <Key> [--window N]          send a key press (for example Escape)
   screenshot <name> [--window N]  save that window only to the artifacts folder
@@ -372,6 +373,15 @@ if (command === "launch") {
       show(
         await run({
           cmd: "click",
+          selector: args[0],
+          text: typeof flags.text === "string" ? flags.text : undefined,
+        }),
+      );
+      break;
+    case "tap":
+      show(
+        await run({
+          cmd: "tap",
           selector: args[0],
           text: typeof flags.text === "string" ? flags.text : undefined,
         }),

@@ -37,3 +37,25 @@
   --radius-lg: 12px;
   --radius-xl: 16px;
 }
+
+/*
+ * Focus rings are for the keyboard. After a click the browser can still call a control
+ * ":focus-visible", and Radix puts focus back on a menu's trigger when the menu closes, so a ring
+ * would stay on whatever was last clicked until the next click. main.tsx sets data-input to
+ * "keyboard" after a key press and to "pointer" after a click or tap. Not in a layer, so it wins
+ * over the ring utilities and the outline in style.css.
+ */
+html:not([data-input="keyboard"])
+  :is(
+    button,
+    a,
+    input,
+    textarea,
+    [role="combobox"],
+    [role="menuitem"],
+    [role="tab"],
+    [tabindex]
+  ):focus-visible {
+  outline: none;
+  --tw-ring-shadow: 0 0 #0000;
+}
