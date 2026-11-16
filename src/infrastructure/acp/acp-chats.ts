@@ -81,6 +81,8 @@ type Entry = {
  */
 export class AcpChats {
   private readonly entries = new Map<string, Entry>();
+  /** Agents being started just to read their settings, so a chat does not start a second copy. */
+  private readonly probing = new Map<string, Promise<void>>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private closed = false;
 
@@ -358,22 +360,28 @@ export class AcpChats {
    * Starts an agent just to read what it offers (models, effort, permission modes) and saves
    * that, so the pickers can show it before any chat has started one. No message is sent.
    */
-  async probe(agentId: string, directory: string): Promise<void> {
+  probe(agentId: string, directory: string): Promise<void> {
+    const running = this.probing.get(agentId);
+    if (running) return running;
     const command = this.deps.command(agentId);
-    if (!command) return;
-    const session = await (this.deps.start ?? AcpSession.start)(command, directory, {
-      delta: () => {},
-      item: () => {},
-      permission: () => {},
-    });
-    try {
-      this.deps.saveConfigOptions?.(agentId, session.config);
-    } finally {
-      session.close();
-    }
-    // Chats waiting on this agent's list can show it now.
-    for (const [id, entry] of this.entries)
-      if (entry.agentId === agentId && !entry.session) this.changed(id, true);
+    if (!command) return Promise.resolve();
+    const work = (async () => {
+      const session = await (this.deps.start ?? AcpSession.start)(command, directory, {
+        delta: () => {},
+        item: () => {},
+        permission: () => {},
+      });
+      try {
+        this.deps.saveConfigOptions?.(agentId, session.config);
+      } finally {
+        session.close();
+      }
+      // Chats waiting on this agent's list can show it now.
+      for (const [id, entry] of this.entries)
+        if (entry.agentId === agentId && !entry.session) this.changed(id, true);
+    })().finally(() => this.probing.delete(agentId));
+    this.probing.set(agentId, work);
+    return work;
   }
 
   /** Starts the agent ahead of the first message, so its settings can be shown and changed. */
@@ -387,7 +395,13 @@ export class AcpChats {
     entry.directory = directory;
     // What the agent offered last time can be shown while it starts.
     if (this.commands(chatId) || this.config(chatId)) this.changed(chatId, true);
-    this.ensure(chatId, entry, command, directory, agentId).then(
+    // Two copies of the same adapter starting together are both slow, so a chat whose agent is
+    // being probed waits for that to finish, which also gives it the agent's list.
+    const probing = this.probing.get(agentId);
+    (probing
+      ? probing.catch(() => {}).then(() => this.ensure(chatId, entry, command, directory, agentId))
+      : this.ensure(chatId, entry, command, directory, agentId)
+    ).then(
       () => this.changed(chatId, true),
       () => {
         // Quiet here; sending a message will try again and report what went wrong.

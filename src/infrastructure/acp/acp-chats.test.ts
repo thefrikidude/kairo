@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { AcpChats } from "./acp-chats.js";
+import { AcpSession } from "./acp-session.js";
 
 const fixture = {
   command: process.execPath,
@@ -729,6 +730,30 @@ test("a chat's agent starts with its last model, and picking one remembers it", 
     assert.deepEqual(picks, ["fixture model=fast"], "only model and effort are remembered");
     await chats.send("c1", tmpdir(), "fixture", "which model");
     await settled();
+  } finally {
+    chats.close();
+  }
+});
+
+test("a chat whose agent is being probed waits for the probe instead of starting a second copy", async () => {
+  const order: string[] = [];
+  const { chats } = harness(
+    { config: {} },
+    {
+      start: async (...args) => {
+        order.push("start");
+        const session = await AcpSession.start(...args);
+        order.push("up");
+        return session;
+      },
+    },
+  );
+  try {
+    const probe = chats.probe("fixture", tmpdir());
+    chats.prepare("c1", tmpdir(), "fixture");
+    await probe;
+    while (order.length < 4) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(order, ["start", "up", "start", "up"]);
   } finally {
     chats.close();
   }
