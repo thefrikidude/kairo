@@ -15,6 +15,8 @@ export type ChatEvent = {
   tool?: ChatToolCall;
   /** The agent selected when the event happened. */
   agentId?: string;
+  /** Position in the chat's journal; set on events read from the store. */
+  seq?: number;
   createdAt: number;
 };
 /** One tool call an agent made, merged from the updates it sent while running it. */

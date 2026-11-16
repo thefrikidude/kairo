@@ -179,6 +179,27 @@ export class SqliteTerminalSessionStore {
           db.pragma("user_version = 8");
         })();
       }
+      if ((db.pragma("user_version", { simple: true }) as number) < 9) {
+        db.transaction(() => {
+          // Each agent keeps its own conversation in a chat, so switching back can resume it.
+          // chat_handoffs records what was told to an agent about the others' turns; up_to_seq is
+          // how far the journal had been passed on.
+          db.exec(`CREATE TABLE chat_agent_sessions (
+              workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, session_id TEXT NOT NULL,
+              PRIMARY KEY (workspace_id, agent_id)
+            );
+            CREATE TABLE chat_handoffs (
+              workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, up_to_seq INTEGER NOT NULL,
+              strategy TEXT NOT NULL, items INTEGER NOT NULL, omitted INTEGER NOT NULL,
+              delivered_at INTEGER NOT NULL
+            );
+            CREATE INDEX chat_handoffs_by_agent ON chat_handoffs(workspace_id, agent_id);
+            INSERT INTO chat_agent_sessions(workspace_id, agent_id, session_id)
+              SELECT workspace_id, acp_agent_id, acp_session_id FROM chat_threads
+              WHERE acp_agent_id IS NOT NULL AND acp_session_id IS NOT NULL;`);
+          db.pragma("user_version = 9");
+        })();
+      }
       db.pragma("foreign_keys=ON");
       return new SqliteTerminalSessionStore(db);
     } catch (error) {
@@ -337,6 +358,7 @@ export class SqliteTerminalSessionStore {
         const toolCallId = row.tool_call_id == null ? undefined : String(row.tool_call_id);
         return {
           id: String(row.id),
+          seq: Number(row.seq),
           kind: row.kind as ChatEvent["kind"],
           text: String(row.text),
           agentId: row.agent_id == null ? undefined : String(row.agent_id),
@@ -534,8 +556,54 @@ export class SqliteTerminalSessionStore {
       config,
     };
   }
+  /** The conversation this agent has had in this chat, if any. */
+  chatAgentSession(workspaceId: string, agentId: string): string | undefined {
+    const row = this.db
+      .prepare("SELECT session_id FROM chat_agent_sessions WHERE workspace_id=? AND agent_id=?")
+      .get(workspaceId, agentId) as { session_id: string } | undefined;
+    return row?.session_id;
+  }
+  /** How far into the journal this agent has been told about, and when. */
+  chatHandoffMark(workspaceId: string, agentId: string): number {
+    const row = this.db
+      .prepare(
+        "SELECT MAX(up_to_seq) AS seq FROM chat_handoffs WHERE workspace_id=? AND agent_id=?",
+      )
+      .get(workspaceId, agentId) as { seq: number | null };
+    return row.seq ?? 0;
+  }
+  saveChatHandoff(
+    workspaceId: string,
+    record: { agentId: string; upToSeq: number; strategy: string; items: number; omitted: number },
+  ): void {
+    if (!this.workspace(workspaceId)) return;
+    this.db
+      .prepare(
+        "INSERT INTO chat_handoffs(workspace_id, agent_id, up_to_seq, strategy, items, omitted, delivered_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(
+        workspaceId,
+        record.agentId,
+        record.upToSeq,
+        record.strategy,
+        record.items,
+        record.omitted,
+        Date.now(),
+      );
+  }
   saveChatAgentSession(workspaceId: string, agentId: string, sessionId: string | undefined): void {
     if (!this.workspace(workspaceId)) return;
+    if (sessionId)
+      this.db
+        .prepare(
+          `INSERT INTO chat_agent_sessions(workspace_id, agent_id, session_id) VALUES (?, ?, ?)
+           ON CONFLICT(workspace_id, agent_id) DO UPDATE SET session_id=excluded.session_id`,
+        )
+        .run(workspaceId, agentId, sessionId);
+    else
+      this.db
+        .prepare("DELETE FROM chat_agent_sessions WHERE workspace_id=? AND agent_id=?")
+        .run(workspaceId, agentId);
     this.db
       .prepare(
         `INSERT INTO chat_threads(workspace_id, acp_agent_id, acp_session_id) VALUES (?, ?, ?)
@@ -603,6 +671,8 @@ export class SqliteTerminalSessionStore {
     this.db.prepare("DELETE FROM chat_events WHERE workspace_id=?").run(workspaceId);
     this.db.prepare("DELETE FROM chat_threads WHERE workspace_id=?").run(workspaceId);
     this.db.prepare("DELETE FROM chat_tool_calls WHERE workspace_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_agent_sessions WHERE workspace_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_handoffs WHERE workspace_id=?").run(workspaceId);
     this.db
       .prepare("DELETE FROM delegated_tasks WHERE parent_chat_id=? OR child_chat_id=?")
       .run(workspaceId, workspaceId);

@@ -274,13 +274,34 @@ test("tasks and parent links are added to a version 4 database, and survive a re
   // Put the database back to how version 4 left it.
   const legacy = new Database(path);
   legacy.exec(
-    `DROP TABLE agent_choices; DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
+    `DROP TABLE chat_agent_sessions; DROP TABLE chat_handoffs; DROP TABLE agent_choices; DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
   );
+  // A version 4 chat keeps its agent's conversation in the thread row.
+  legacy
+    .prepare(
+      "UPDATE chat_threads SET acp_agent_id='claude', acp_session_id='s1' WHERE workspace_id=?",
+    )
+    .run(parent.id);
   legacy.pragma("user_version = 4");
   legacy.close();
   store = await SqliteTerminalSessionStore.open(path);
   try {
     assert.equal(store.chatThread(parent.id).events[0]?.text, "keep me");
+    assert.equal(store.chatThread(parent.id).events[0]?.seq, 1);
+    // Each agent's own conversation is kept, starting from the one saved before.
+    assert.equal(store.chatAgentSession(parent.id, "claude"), "s1");
+    assert.equal(store.chatAgentSession(parent.id, "codex"), undefined);
+    store.saveChatAgentSession(parent.id, "codex", "s2");
+    assert.equal(store.chatAgentSession(parent.id, "claude"), "s1");
+    store.saveChatHandoff(parent.id, {
+      agentId: "codex",
+      upToSeq: 3,
+      strategy: "full",
+      items: 2,
+      omitted: 0,
+    });
+    assert.equal(store.chatHandoffMark(parent.id, "codex"), 3);
+    assert.equal(store.chatHandoffMark(parent.id, "claude"), 0);
     store.saveAgentChoice("codex", "model", "gpt-6-luna");
     store.saveAgentChoice("codex", "model", "gpt-5.6-luna");
     assert.deepEqual(store.agentChoices("codex"), { model: "gpt-5.6-luna" });
