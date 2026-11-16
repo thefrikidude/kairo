@@ -8,9 +8,41 @@ import "./tailwind.css";
 if (/Mac/.test(navigator.platform)) document.documentElement.classList.add("mac-inset");
 
 // Electron places drag regions wrongly while the page is zoomed, which would swallow clicks on the
-// top bar's buttons, so the top bar stops acting as a drag area then.
-window.kairo.onZoom(({ percent }) =>
-  document.documentElement.classList.toggle("page-zoomed", percent !== 100),
+// top bar's buttons, so the top bar stops being a CSS drag area then. The main process moves the
+// window instead, from the cursor's screen position, so dragging still works at any zoom.
+let zoomed = false;
+window.kairo.onZoom(({ percent }) => {
+  zoomed = percent !== 100;
+  document.documentElement.classList.toggle("page-zoomed", zoomed);
+});
+const NOT_A_HANDLE =
+  "button, input, textarea, select, a, [role=tab], [role=tablist], [role=menu], .workspace-heading, .window-controls";
+document.addEventListener(
+  "pointerdown",
+  (event) => {
+    const target = event.target as Element | null;
+    if (!zoomed || event.button !== 0 || !target?.closest(".topbar, .sidebar-header")) return;
+    if (target.closest(NOT_A_HANDLE)) return;
+    event.preventDefault();
+    target.setPointerCapture?.(event.pointerId);
+    void window.kairo.dragWindow(true);
+    const stop = () => {
+      void window.kairo.dragWindow(false);
+      removeEventListener("pointerup", stop);
+      removeEventListener("pointercancel", stop);
+      removeEventListener("blur", stop);
+      removeEventListener("pointermove", check);
+    };
+    // A mouse-up that never arrives must not leave the window following the cursor.
+    const check = (move: PointerEvent) => {
+      if (move.buttons === 0) stop();
+    };
+    addEventListener("pointerup", stop);
+    addEventListener("pointercancel", stop);
+    addEventListener("blur", stop);
+    addEventListener("pointermove", check);
+  },
+  true,
 );
 
 createRoot(document.getElementById("root")!).render(

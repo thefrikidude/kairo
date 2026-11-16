@@ -4,6 +4,7 @@ import {
   dialog,
   shell,
   ipcMain,
+  screen,
   Menu,
   nativeImage,
   Tray,
@@ -52,6 +53,28 @@ function setZoom(next: number, announce = true): number {
   if (announce) writeSavedZoom(zoomFile(), zoomFactor);
   send("zoom:changed", { percent: Math.round(zoomFactor * 100), announce });
   return Math.round(zoomFactor * 100);
+}
+
+let dragTimer: ReturnType<typeof setInterval> | undefined;
+/**
+ * Moves the window with the cursor until stopped. Electron places CSS drag regions wrongly while
+ * the page is zoomed, so the zoomed top bar asks for this instead. The cursor is read here, in
+ * screen coordinates, so the page zoom cannot skew it.
+ */
+function dragWindow(active: boolean): void {
+  clearInterval(dragTimer);
+  dragTimer = undefined;
+  const win = mainWindow;
+  if (!active || !win || win.isDestroyed() || win.isFullScreen()) return;
+  const from = screen.getCursorScreenPoint();
+  const [x, y] = win.getPosition();
+  const giveUpAt = Date.now() + 60_000;
+  dragTimer = setInterval(() => {
+    // A missed mouse-up must not leave the window following the cursor.
+    if (win.isDestroyed() || Date.now() > giveUpAt) return dragWindow(false);
+    const now = screen.getCursorScreenPoint();
+    win.setPosition(x + now.x - from.x, y + now.y - from.y);
+  }, 8);
 }
 
 function buildMenu(): Menu {
@@ -179,6 +202,10 @@ function registerIpc(): void {
     if (url.protocol !== "https:" && url.protocol !== "http:")
       throw new Error("Only web links can be opened.");
     await shell.openExternal(url.href);
+  });
+  ipcMain.handle("window:drag", (event, active: unknown) => {
+    assertTrusted(event);
+    dragWindow(active === true);
   });
   ipcMain.handle("zoom:reset", (event) => {
     assertTrusted(event);

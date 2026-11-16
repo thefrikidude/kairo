@@ -77,6 +77,7 @@ const api: DesktopApi = {
   onRuntimeError: (listener) => subscribe("runtime:error", listener),
   onSessionsChanged: (listener) => subscribe("sessions:changed", listener),
   onChatChanged: (listener) => subscribe("chat:changed", listener),
+  dragWindow: (active) => ipcRenderer.invoke("window:drag", active),
   onZoom: (listener) => subscribe("zoom:changed", listener),
   adjustZoom: (delta) => ipcRenderer.invoke("zoom:adjust", delta),
   resetZoom: () => ipcRenderer.invoke("zoom:reset"),
