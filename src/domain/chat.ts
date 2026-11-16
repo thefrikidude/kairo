@@ -9,10 +9,40 @@ export type ChatEvent = {
   id: string;
   kind: ChatEventKind;
   text: string;
+  /** For a `tool_call` event: which call it is; its details are in `tool`. */
+  toolCallId?: string;
+  /** What the call turned out to be (command, output, timing). Filled in when a thread is read. */
+  tool?: ChatToolCall;
   /** The agent selected when the event happened. */
   agentId?: string;
   createdAt: number;
 };
+/** One tool call an agent made, merged from the updates it sent while running it. */
+export type ChatToolCall = {
+  id: string;
+  /** The call that started this one, for what a sub-agent does. */
+  parentId?: string;
+  /** The tool, for example Bash or Read. */
+  name?: string;
+  kind?: string;
+  title?: string;
+  /** The agent's own short description of a command, such as "Print hello". */
+  description?: string;
+  command?: string;
+  status: "running" | "completed" | "failed" | "interrupted";
+  /** Result text, cut to a size that is safe to keep and show. */
+  output?: string;
+  /** Started in the background: "completed" only means it was started. */
+  background?: boolean;
+  /** Where a background command writes its output; it ends with an exit line when done. */
+  outputFile?: string;
+  exitCode?: number;
+  startedAt: number;
+  finishedAt?: number;
+  /** When a background command stopped running. */
+  endedAt?: number;
+};
+
 /** What an agent is doing right now and has not finished: streamed text and a pending question. */
 export type ChatLive = {
   busy: boolean;

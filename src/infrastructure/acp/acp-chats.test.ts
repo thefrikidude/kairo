@@ -621,3 +621,71 @@ test("what the agent says on its own after a turn is saved, not lost", async () 
     chats.close();
   }
 });
+
+test("each tool call is saved as one record that fills in as its updates arrive", async () => {
+  const records = new Map<string, import("../../domain/chat.js").ChatToolCall>();
+  const { chats, settled } = harness(
+    { config: {} },
+    { saveTool: (_chat, call) => records.set(call.id, call) },
+  );
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "build it");
+    await settled();
+    const call = records.get("t-build");
+    assert.equal(call?.command, "pnpm build");
+    assert.equal(call?.description, "Build the project");
+    assert.equal(call?.kind, "execute");
+    assert.equal(call?.status, "completed");
+    assert.equal(call?.output, "built in 1.2s");
+    assert.ok(call!.finishedAt! >= call!.startedAt);
+  } finally {
+    chats.close();
+  }
+});
+
+test("a call that is cut off by stopping the agent is saved as interrupted", async () => {
+  const records = new Map<string, import("../../domain/chat.js").ChatToolCall>();
+  const { chats, settled } = harness(
+    { config: {} },
+    { saveTool: (_chat, call) => records.set(call.id, call) },
+  );
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "build it");
+    for (let tries = 0; tries < 300 && records.get("t-build")?.command !== "pnpm build"; tries++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(records.get("t-build")?.status, "running");
+    await chats.cancel("c1");
+    await settled();
+    assert.equal(records.get("t-build")?.status, "interrupted");
+  } finally {
+    chats.close();
+  }
+});
+
+test("a background command's record says it was started in the background and when it ended", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kairo-background-"));
+  const file = join(dir, "task.output");
+  await writeFile(file, "running\n");
+  const records = new Map<string, import("../../domain/chat.js").ChatToolCall>();
+  const { chats, settled } = harness(
+    { config: {} },
+    { saveTool: (_chat, call) => records.set(call.id, call), backgroundPollMs: 30 },
+  );
+  try {
+    await chats.send("c1", tmpdir(), "fixture", `bg ${file}`);
+    await settled();
+    const started = records.get("t-bg");
+    assert.equal(started?.background, true);
+    assert.equal(started?.status, "completed");
+    assert.equal(started?.outputFile, file);
+    assert.equal(started?.endedAt, undefined, "still running");
+    await writeFile(file, "ok\n[exited with code 3]\n");
+    for (let tries = 0; tries < 300 && !records.get("t-bg")?.endedAt; tries++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(records.get("t-bg")?.exitCode, 3);
+    assert.ok(records.get("t-bg")?.endedAt);
+  } finally {
+    chats.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

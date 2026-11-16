@@ -7,7 +7,7 @@ import {
 import { WorkspaceLifecycle } from "./workspace-lifecycle.js";
 import type { WorkspaceCreation } from "../../../domain/task-workspace.js";
 import { realpathSync } from "node:fs";
-import { mkdir, realpath, rm } from "node:fs/promises";
+import { mkdir, open, realpath, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { stateDir } from "../../../infrastructure/filesystem/platform-paths.js";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -109,6 +109,7 @@ export async function createTerminalDesktopRuntime(
   let claudePath: string | undefined;
   // Nothing is running after a restart, so tasks that were still going did not finish.
   store.interruptTasks();
+  store.interruptToolCalls();
   const orchestrator: Orchestrator = new Orchestrator({
     store,
     chats: () => chats,
@@ -177,6 +178,7 @@ export async function createTerminalDesktopRuntime(
       saveSession: (id, agentId, sessionId) => store.saveChatAgentSession(id, agentId, sessionId),
       saveConfig: (id, config) => store.saveChatConfig(id, config),
       stallMs: Number(process.env.KAIRO_STALL_MS) || undefined,
+      saveTool: (id, call) => store.saveToolCall(id, call),
       cachedConfig: (agentId) => store.agentConfig(agentId),
       saveConfigOptions: (agentId, options) => store.saveAgentConfig(agentId, options),
       // A chat's folder is private and new for every chat, so chats share one list per agent;
@@ -865,6 +867,28 @@ export async function createTerminalDesktopRuntime(
           ...(commands ? { commands } : {}),
           ...(tasks.length ? { tasks } : {}),
         };
+      case "chat:background-output": {
+        if (typeof first !== "string" || typeof second !== "string")
+          throw new Error("Choose a chat and a command.");
+        const call = store.toolCalls(first).find((item) => item.id === second);
+        const file = call?.background ? call.outputFile : undefined;
+        // The path came from the agent, so only the kind of file a background command writes is read.
+        if (!file || !file.endsWith(".output")) return "";
+        try {
+          const handle = await open(file, "r");
+          try {
+            const { size } = await handle.stat();
+            const length = Math.min(size, 64_000);
+            const buffer = Buffer.alloc(length);
+            await handle.read(buffer, 0, length, size - length);
+            return buffer.toString("utf8");
+          } finally {
+            await handle.close();
+          }
+        } catch {
+          return "";
+        }
+      }
       case "chat:overview": {
         const open = new Map(
           store

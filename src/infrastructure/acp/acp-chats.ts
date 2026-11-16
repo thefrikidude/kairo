@@ -6,16 +6,28 @@ import type {
   ChatEvent,
   ChatLive,
   ChatThread,
+  ChatToolCall,
 } from "../../domain/chat.js";
 import { randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
-import { AcpSession, type AcpCommand, type AcpHandlers, type AcpMcpServer } from "./acp-session.js";
+import {
+  AcpSession,
+  type AcpCommand,
+  type AcpHandlers,
+  type AcpMcpServer,
+  type AcpToolUpdate,
+} from "./acp-session.js";
 
 import { localCommands as profileCommands, type LocalCommand } from "./acp-profiles.js";
 
 export { acpCommand } from "./acp-profiles.js";
 
-type Draft = Omit<ChatEvent, "id" | "createdAt">;
+type Draft = Omit<ChatEvent, "id" | "createdAt" | "tool">;
+
+/** Longest result text kept for one tool call. */
+const OUTPUT_LIMIT = 32_000;
+const clipOutput = (text: string): string =>
+  text.length > OUTPUT_LIMIT ? `${text.slice(0, OUTPUT_LIMIT)}\n… output cut` : text;
 
 /** How a message to the agent ended; reported to `finished` so an orchestrator can follow it. */
 export type TurnOutcome = { status: "completed" | "failed" | "cancelled"; error?: string };
@@ -45,6 +57,8 @@ type Entry = {
     string,
     { title?: string; command?: string; kind?: string; background?: boolean; startedAt: number }
   >;
+  /** Every tool call of this session, merged from its updates; saved as they change. */
+  records?: Map<string, ChatToolCall>;
   /**
    * Commands the agent started in the background, which keep running after the turn ends. They
    * are over when their output file says so; where there is none, when the agent speaks up again.
@@ -99,6 +113,8 @@ export class AcpChats {
       /** The settings this agent offered at its last start, shown until its process has started. */
       cachedConfig?(agentId: string): ChatConfigOption[] | undefined;
       saveConfigOptions?(agentId: string, options: ChatConfigOption[]): void;
+      /** A tool call started or changed; keep its latest state. */
+      saveTool?(chatId: string, call: ChatToolCall): void;
       saveCommands?(
         chatId: string,
         agentId: string,
@@ -406,6 +422,10 @@ export class AcpChats {
 
   private reset(entry: Entry, chatId?: string): void {
     // Its agent process is going away, and its background commands with it.
+    if (chatId) {
+      for (const id of [...(entry.background?.keys() ?? [])]) this.endBackground(chatId, entry, id);
+      this.interruptRecords(chatId, entry);
+    }
     entry.background = undefined;
     entry.question?.reject(new Error("The chat was closed."));
     if (chatId) this.deps.tools?.close(chatId);
@@ -466,16 +486,19 @@ export class AcpChats {
         entry.live = { ...entry.live, text: entry.live.text + chunk };
         this.changed(chatId);
       },
-      item: (kind, body) => {
+      item: (kind, body, toolCallId) => {
         entry.activityAt = Date.now();
         if (kind === "tool_call") entry.action = body;
         // A finished reply moves from live text into history, so it never shows twice.
         if (kind === "agent") entry.live = { ...entry.live, text: "" };
-        this.deps.append(chatId, [{ kind, text: body, agentId }]);
+        this.deps.append(chatId, [
+          { kind, text: body, agentId, ...(toolCallId ? { toolCallId } : {}) },
+        ]);
         this.changed(chatId, true);
       },
       tool: (call) => {
         entry.activityAt = Date.now();
+        this.record(chatId, entry, call);
         const tools = (entry.tools ??= new Map());
         const before = tools.get(call.id);
         if (call.status === "completed" || call.status === "failed") {
@@ -486,7 +509,7 @@ export class AcpChats {
               command: call.command ?? before?.command,
               title: call.title ?? before?.title,
               startedAt: before?.startedAt ?? Date.now(),
-              file: /written to:\s+(\S+)/.exec(call.output ?? "")?.[1],
+              file: outputFileOf(call.output),
             });
             this.watchBackground();
             this.changed(chatId, true);
@@ -504,8 +527,8 @@ export class AcpChats {
       woke: () => {
         // The agent spoke up with nothing asked of it: a background command it was waiting on
         // has finished. Only those without an output file to check are ended this way.
-        for (const [id, task] of entry.background ?? [])
-          if (!task.file) entry.background?.delete(id);
+        for (const [id, task] of [...(entry.background ?? [])])
+          if (!task.file) this.endBackground(chatId, entry, id);
         this.changed(chatId, true);
       },
       permission: (request) => {
@@ -523,6 +546,56 @@ export class AcpChats {
         this.changed(chatId, true);
       },
     };
+  }
+
+  /** Merges what an update says about a tool call into its record, and saves it. */
+  private record(chatId: string, entry: Entry, call: AcpToolUpdate): void {
+    const records = (entry.records ??= new Map());
+    const before = records.get(call.id);
+    const done = call.status === "completed" || call.status === "failed";
+    const background = (call.background ?? before?.background) || undefined;
+    const next: ChatToolCall = {
+      id: call.id,
+      parentId: call.parentId ?? before?.parentId,
+      name: call.name ?? before?.name,
+      kind: call.kind ?? before?.kind,
+      title: call.title ?? before?.title,
+      description: call.description ?? before?.description,
+      command: call.command ?? before?.command,
+      // Later updates that carry no status must not undo a finished call.
+      status: done ? (call.status as "completed" | "failed") : (before?.status ?? "running"),
+      output: call.output !== undefined ? clipOutput(call.output) : before?.output,
+      background,
+      outputFile:
+        (done && background ? outputFileOf(call.output) : undefined) ?? before?.outputFile,
+      exitCode: before?.exitCode,
+      startedAt: before?.startedAt ?? Date.now(),
+      finishedAt: done ? Date.now() : before?.finishedAt,
+      endedAt: before?.endedAt,
+    };
+    records.set(call.id, next);
+    this.deps.saveTool?.(chatId, next);
+    this.changed(chatId);
+  }
+
+  /** A background command stopped running; `code` is its exit code when the agent told us. */
+  private endBackground(chatId: string, entry: Entry, id: string, code?: number): void {
+    entry.background?.delete(id);
+    const record = entry.records?.get(id);
+    if (!record) return;
+    const next = { ...record, endedAt: Date.now(), exitCode: code ?? record.exitCode };
+    entry.records?.set(id, next);
+    this.deps.saveTool?.(chatId, next);
+  }
+
+  /** Calls still marked running when a turn ends or the agent goes away were cut off. */
+  private interruptRecords(chatId: string, entry: Entry): void {
+    for (const [id, record] of entry.records ?? []) {
+      if (record.status !== "running") continue;
+      const next: ChatToolCall = { ...record, status: "interrupted", finishedAt: Date.now() };
+      entry.records?.set(id, next);
+      this.deps.saveTool?.(chatId, next);
+    }
   }
 
   private pollTimer?: ReturnType<typeof setInterval>;
@@ -546,7 +619,7 @@ export class AcpChats {
         for (const [id, task] of [...(entry.background ?? [])]) {
           const code = task.file ? await exitCode(task.file) : undefined;
           if (code !== undefined || Date.now() - task.startedAt > longest) {
-            entry.background?.delete(id);
+            this.endBackground(chatId, entry, id, code);
             this.changed(chatId, true);
           } else any = true;
         }
@@ -617,6 +690,7 @@ export class AcpChats {
       entry.live = { busy: false, text: "" };
       entry.action = undefined;
       entry.tools = undefined;
+      this.interruptRecords(chatId, entry);
       if (!this.closed) {
         this.changed(chatId, true);
         this.deps.finished?.(chatId, outcome);
@@ -642,6 +716,14 @@ export class AcpChats {
       }, 50),
     );
   }
+}
+
+/**
+ * Where a background command writes its output, from the sentence the agent reports ("…Output is
+ * being written to: /path/b1.output."). The sentence's own full stop is not part of the path.
+ */
+function outputFileOf(text: string | undefined): string | undefined {
+  return /written to:\s+(\S+)/.exec(text ?? "")?.[1]?.replace(/[.,;:)\]]+$/, "");
 }
 
 /**

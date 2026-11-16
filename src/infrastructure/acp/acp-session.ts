@@ -31,7 +31,7 @@ export type AcpHandlers = {
   /** Text of the reply being written, as it arrives. */
   delta(text: string): void;
   /** A finished piece of the conversation worth keeping. */
-  item(kind: "agent" | "tool_call", text: string): void;
+  item(kind: "agent" | "tool_call", text: string, toolCallId?: string): void;
   permission(request: AcpPermissionRequest): void;
   /** The agent changed its own settings, for example after switching model. */
   config?(options: ChatConfigOption[]): void;
@@ -55,6 +55,12 @@ export type AcpToolUpdate = {
   background?: boolean;
   /** The call's result text, once there is one. */
   output?: string;
+  /** The tool, for example Bash or Read. */
+  name?: string;
+  /** The agent's own short description of a command. */
+  description?: string;
+  /** The call that started this one, for what a sub-agent does. */
+  parentId?: string;
 };
 
 const AUTH_REQUIRED = -32000;
@@ -96,10 +102,17 @@ function toolUpdate(update: {
   status?: string | null;
   rawInput?: unknown;
   rawOutput?: unknown;
+  name?: string | null;
+  _meta?: unknown;
   content?: { type: string; content?: { type?: string; text?: string } }[] | null;
 }): AcpToolUpdate {
   const input = update.rawInput as
-    { command?: unknown; run_in_background?: unknown } | null | undefined;
+    { command?: unknown; run_in_background?: unknown; description?: unknown } | null | undefined;
+  // Claude's adapter names the tool, and the call a sub-agent's call belongs to, here.
+  const claude = (
+    update._meta as
+      { claudeCode?: { toolName?: string; parentToolUseId?: string } } | null | undefined
+  )?.claudeCode;
   const text =
     typeof update.rawOutput === "string"
       ? update.rawOutput
@@ -113,6 +126,9 @@ function toolUpdate(update: {
     command: typeof input?.command === "string" ? input.command : undefined,
     background: input?.run_in_background === true ? true : undefined,
     output: text,
+    name: update.name ?? claude?.toolName ?? undefined,
+    description: typeof input?.description === "string" ? input.description : undefined,
+    parentId: claude?.parentToolUseId,
   };
 }
 
@@ -254,7 +270,7 @@ export class AcpSession {
         case "tool_call":
           if (!live.replaying) {
             flush();
-            handlers.item("tool_call", update.title);
+            handlers.item("tool_call", update.title, update.toolCallId);
             handlers.tool?.(toolUpdate(update));
           }
           break;

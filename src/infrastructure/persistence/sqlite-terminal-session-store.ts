@@ -3,7 +3,13 @@ import type { ProjectPreferences, WorkspaceOperation } from "../../domain/task-w
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import type { TaskWorkspace } from "../../domain/task-workspace.js";
-import type { ChatCommand, ChatConfigOption, ChatEvent, ChatThread } from "../../domain/chat.js";
+import type {
+  ChatCommand,
+  ChatConfigOption,
+  ChatEvent,
+  ChatThread,
+  ChatToolCall,
+} from "../../domain/chat.js";
 import type { DelegatedTask, TaskStatus } from "../../domain/delegation.js";
 import type { NativeAgentSession, TerminalSession } from "../../domain/terminal-agent.js";
 import { agentDefinition, normalizeNativeSession } from "../agents/terminal-agent-catalog.js";
@@ -146,6 +152,21 @@ export class SqliteTerminalSessionStore {
               agent_id TEXT PRIMARY KEY, config_json TEXT NOT NULL, updated_at INTEGER NOT NULL
             );`);
           db.pragma("user_version = 6");
+        })();
+      }
+      if ((db.pragma("user_version", { simple: true }) as number) < 7) {
+        db.transaction(() => {
+          // Each tool call an agent makes, merged into one record. The chat keeps one `tool_call`
+          // event per call (so history stays ordered) and links to this record by call id.
+          db.exec(`ALTER TABLE chat_events ADD COLUMN tool_call_id TEXT;
+            CREATE TABLE chat_tool_calls (
+              workspace_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, parent_id TEXT, name TEXT,
+              kind TEXT, title TEXT, description TEXT, command TEXT, status TEXT NOT NULL,
+              output TEXT, background INTEGER NOT NULL DEFAULT 0, output_file TEXT, exit_code INTEGER,
+              started_at INTEGER NOT NULL, finished_at INTEGER, ended_at INTEGER,
+              PRIMARY KEY (workspace_id, tool_call_id)
+            );`);
+          db.pragma("user_version = 7");
         })();
       }
       db.pragma("foreign_keys=ON");
@@ -299,16 +320,91 @@ export class SqliteTerminalSessionStore {
     const rows = this.db
       .prepare("SELECT * FROM chat_events WHERE workspace_id=? ORDER BY seq")
       .all(workspaceId) as Record<string, unknown>[];
+    const tools = new Map(this.toolCalls(workspaceId).map((call) => [call.id, call]));
     return {
       agentId: agent?.agent_id ?? undefined,
-      events: rows.map((row) => ({
-        id: String(row.id),
-        kind: row.kind as ChatEvent["kind"],
-        text: String(row.text),
-        agentId: row.agent_id == null ? undefined : String(row.agent_id),
-        createdAt: Number(row.created_at),
-      })),
+      events: rows.map((row) => {
+        const toolCallId = row.tool_call_id == null ? undefined : String(row.tool_call_id);
+        return {
+          id: String(row.id),
+          kind: row.kind as ChatEvent["kind"],
+          text: String(row.text),
+          agentId: row.agent_id == null ? undefined : String(row.agent_id),
+          createdAt: Number(row.created_at),
+          ...(toolCallId ? { toolCallId, tool: tools.get(toolCallId) } : {}),
+        };
+      }),
     };
+  }
+  /** The tool calls of one chat, merged from the updates the agent sent for each. */
+  toolCalls(workspaceId: string): ChatToolCall[] {
+    const rows = this.db
+      .prepare("SELECT * FROM chat_tool_calls WHERE workspace_id=?")
+      .all(workspaceId) as Record<string, unknown>[];
+    const text = (value: unknown) => (value == null ? undefined : String(value));
+    const number = (value: unknown) => (value == null ? undefined : Number(value));
+    return rows.map((row) => ({
+      id: String(row.tool_call_id),
+      parentId: text(row.parent_id),
+      name: text(row.name),
+      kind: text(row.kind),
+      title: text(row.title),
+      description: text(row.description),
+      command: text(row.command),
+      status: row.status as ChatToolCall["status"],
+      output: text(row.output),
+      background: Boolean(row.background) || undefined,
+      outputFile: text(row.output_file),
+      exitCode: number(row.exit_code),
+      startedAt: Number(row.started_at),
+      finishedAt: number(row.finished_at),
+      endedAt: number(row.ended_at),
+    }));
+  }
+  saveToolCall(workspaceId: string, call: ChatToolCall): void {
+    this.db
+      .prepare(
+        `INSERT INTO chat_tool_calls(workspace_id, tool_call_id, parent_id, name, kind, title, description,
+           command, status, output, background, output_file, exit_code, started_at, finished_at, ended_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_id, tool_call_id) DO UPDATE SET parent_id=excluded.parent_id,
+           name=excluded.name, kind=excluded.kind, title=excluded.title, description=excluded.description,
+           command=excluded.command, status=excluded.status, output=excluded.output,
+           background=excluded.background, output_file=excluded.output_file, exit_code=excluded.exit_code,
+           finished_at=excluded.finished_at, ended_at=excluded.ended_at`,
+      )
+      .run(
+        workspaceId,
+        call.id,
+        call.parentId ?? null,
+        call.name ?? null,
+        call.kind ?? null,
+        call.title ?? null,
+        call.description ?? null,
+        call.command ?? null,
+        call.status,
+        call.output ?? null,
+        call.background ? 1 : 0,
+        call.outputFile ?? null,
+        call.exitCode ?? null,
+        call.startedAt,
+        call.finishedAt ?? null,
+        call.endedAt ?? null,
+      );
+  }
+  /** After a restart nothing is running: calls still marked so were cut off. */
+  interruptToolCalls(): void {
+    this.db
+      .prepare(
+        "UPDATE chat_tool_calls SET status='interrupted', finished_at=COALESCE(finished_at, ?) WHERE status='running'",
+      )
+      .run(Date.now());
+    // A background command may well have kept running, but Kairo can no longer follow it.
+    this.db
+      .prepare(
+        "UPDATE chat_tool_calls SET ended_at=? WHERE background=1 AND ended_at IS NULL AND status IN ('completed','interrupted')",
+      )
+      .run(Date.now());
   }
   /** Every chat that has a conversation, with its last message, for the status list. */
   chatSummaries(): {
@@ -449,7 +545,7 @@ export class SqliteTerminalSessionStore {
       for (const event of events)
         this.db
           .prepare(
-            "INSERT INTO chat_events(workspace_id, seq, id, kind, text, agent_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO chat_events(workspace_id, seq, id, kind, text, agent_id, created_at, tool_call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
           )
           .run(
             workspaceId,
@@ -459,6 +555,7 @@ export class SqliteTerminalSessionStore {
             event.text,
             event.agentId ?? null,
             Date.now(),
+            event.toolCallId ?? null,
           );
     })();
     return this.chatThread(workspaceId);
@@ -475,6 +572,7 @@ export class SqliteTerminalSessionStore {
   deleteChat(workspaceId: string): void {
     this.db.prepare("DELETE FROM chat_events WHERE workspace_id=?").run(workspaceId);
     this.db.prepare("DELETE FROM chat_threads WHERE workspace_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_tool_calls WHERE workspace_id=?").run(workspaceId);
     this.db
       .prepare("DELETE FROM delegated_tasks WHERE parent_chat_id=? OR child_chat_id=?")
       .run(workspaceId, workspaceId);

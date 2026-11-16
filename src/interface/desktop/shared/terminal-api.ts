@@ -38,6 +38,7 @@ import type {
 } from "../../../infrastructure/tools/workspace-files.js";
 
 export type { ChatCommand, ChatConfigOption, ChatEvent, ChatLive, ChatThread };
+export type { ChatToolCall } from "../../../domain/chat.js";
 export type { AgentState, AgentStatus } from "../../../domain/chat.js";
 export type { ChatTask } from "../../../domain/delegation.js";
 export type {
@@ -127,6 +128,8 @@ export interface TerminalDesktopApi {
   chatThread(workspaceId: string): Promise<ChatThread>;
   /** What every chat with a conversation is doing, for the status popover. */
   chatOverview(): Promise<AgentStatus[]>;
+  /** The latest output of a command an agent left running in the background. */
+  backgroundOutput(workspaceId: string, toolCallId: string): Promise<string>;
   /** Sends a message to the chat's agent; the reply arrives through `onChatChanged`. */
   sendChat(workspaceId: string, text: string, agentId?: string): Promise<void>;
   /** Starts the chat's agent ahead of the first message, so its settings (model) can be shown. */

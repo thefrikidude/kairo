@@ -274,7 +274,7 @@ test("tasks and parent links are added to a version 4 database, and survive a re
   // Put the database back to how version 4 left it.
   const legacy = new Database(path);
   legacy.exec(
-    `DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
+    `DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
   );
   legacy.pragma("user_version = 4");
   legacy.close();
@@ -374,6 +374,69 @@ test("chat summaries give each conversation's last message", async () => {
         [b.id, "codex", "user", "only of b"],
       ],
     );
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a tool call's record is linked to its chat event, updated in place, and cut off by a restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-tool-calls-"));
+  const path = join(root, "state.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    const chat = store.registerWorkspace({
+      repositoryPath: root,
+      directory: join(root, "c"),
+      kind: "folder",
+      managed: false,
+      chat: true,
+    });
+    store.appendChat(
+      chat.id,
+      [
+        { kind: "user", text: "build it" },
+        { kind: "tool_call", text: "Terminal", toolCallId: "t1" },
+        { kind: "tool_call", text: "Terminal", toolCallId: "t2" },
+      ],
+      "claude",
+    );
+    store.saveToolCall(chat.id, {
+      id: "t1",
+      status: "running",
+      command: "pnpm build",
+      startedAt: 10,
+    });
+    store.saveToolCall(chat.id, {
+      id: "t1",
+      status: "completed",
+      command: "pnpm build",
+      description: "Build",
+      output: "done",
+      startedAt: 10,
+      finishedAt: 20,
+    });
+    store.saveToolCall(chat.id, { id: "t2", status: "running", command: "sleep 9", startedAt: 30 });
+    const events = store.chatThread(chat.id).events;
+    assert.equal(events[0]!.tool, undefined);
+    assert.deepEqual(
+      [
+        events[1]!.toolCallId,
+        events[1]!.tool?.status,
+        events[1]!.tool?.output,
+        events[1]!.tool?.description,
+      ],
+      ["t1", "completed", "done", "Build"],
+    );
+    // A restart cuts off what was still running and leaves finished calls alone.
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    store.interruptToolCalls();
+    const after = store.chatThread(chat.id).events;
+    assert.equal(after[1]!.tool?.status, "completed");
+    assert.equal(after[2]!.tool?.status, "interrupted");
+    store.deleteChat(chat.id);
+    assert.deepEqual(store.toolCalls(chat.id), []);
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });

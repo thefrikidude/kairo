@@ -136,11 +136,15 @@ agent({ name: "kairo-fixture-agent" })
       });
       await update({
         title: "pnpm test",
-        rawInput: { command: "pnpm test", run_in_background: true },
+        rawInput: {
+          command: "pnpm test",
+          description: "Run the tests",
+          run_in_background: true,
+        },
       });
       await update({
         status: "completed",
-        rawOutput: `Command running in background with ID: bg1. Output is being written to: ${file}`,
+        rawOutput: `Command running in background with ID: bg1. Output is being written to: ${file}.`,
       });
       await say("started");
       return { stopReason: "end_turn" };
@@ -176,11 +180,14 @@ agent({ name: "kairo-fixture-agent" })
           status: "pending",
         },
       });
-      await update({ title: "pnpm build", rawInput: { command: "pnpm build" } });
+      await update({
+        title: "pnpm build",
+        rawInput: { command: "pnpm build", description: "Build the project" },
+      });
       for (let tick = 0; tick < 50 && !cancelled.has(params.sessionId); tick++)
         await new Promise((resolve) => setTimeout(resolve, 20));
       if (cancelled.delete(params.sessionId)) return { stopReason: "cancelled" };
-      await update({ status: "completed" });
+      await update({ status: "completed", rawOutput: "built in 1.2s" });
       await say("Built.");
       return { stopReason: "end_turn" };
     }
