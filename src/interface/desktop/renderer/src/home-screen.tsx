@@ -193,8 +193,8 @@ export function HomeScreen({
               .join("  "),
           }))
       : [];
-  // The agent's own settings worth switching mid-chat: permission mode and model.
-  const pickers = (["mode", "model"] as const).flatMap(
+  // The agent's own settings worth switching mid-chat: permission mode, model and reasoning effort.
+  const pickers = (["mode", "model", "thought_level"] as const).flatMap(
     (category) => thread.config?.filter((option) => option.category === category) ?? [],
   );
   /** Saves new messages (and the selected agent) with the backend, then shows what it stored. */
