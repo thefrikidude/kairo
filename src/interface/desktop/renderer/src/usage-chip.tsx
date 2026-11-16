@@ -51,6 +51,41 @@ const text: Record<string, string> = {
   full: "text-destructive",
 };
 
+const stroke: Record<string, string> = {
+  ok: "stroke-foreground/80",
+  high: "stroke-warning",
+  full: "stroke-destructive",
+};
+
+/** A small round gauge: a grey track with the used part drawn over it, starting at the top. */
+function UsageRing({ percent, level }: { percent: number; level: string }): React.JSX.Element {
+  const radius = 7;
+  const circumference = 2 * Math.PI * radius;
+  return (
+    <svg viewBox="0 0 20 20" className="size-[18px] -rotate-90" aria-hidden="true">
+      <circle
+        cx="10"
+        cy="10"
+        r={radius}
+        fill="none"
+        strokeWidth="2.5"
+        className="stroke-foreground/20"
+      />
+      <circle
+        cx="10"
+        cy="10"
+        r={radius}
+        fill="none"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        className={stroke[level]}
+        strokeDasharray={circumference}
+        strokeDashoffset={circumference * (1 - Math.min(100, Math.max(0, percent)) / 100)}
+      />
+    </svg>
+  );
+}
+
 /** The selected agent's usage: its busiest limit in the composer, every limit when opened. */
 export function UsageChip({
   agentId,
@@ -69,23 +104,13 @@ export function UsageChip({
         <Button
           variant="ghost"
           size="sm"
-          className={cn("h-8 gap-1.5 px-2 text-sm tabular-nums", text[level])}
+          className={cn("size-8 rounded-full p-0 text-sm", text[level])}
           aria-label={`${agentName} usage`}
-          title={`${agentName} usage`}
+          title={
+            top ? `${agentName} usage: ${formatPercent(top.usedPercent)}` : `${agentName} usage`
+          }
         >
-          {top ? (
-            <>
-              <span className="relative h-1 w-8 overflow-hidden rounded-full bg-border" aria-hidden>
-                <span
-                  className={cn("absolute inset-y-0 left-0 rounded-full", bar[level])}
-                  style={{ width: `${top.usedPercent}%` }}
-                />
-              </span>
-              {formatPercent(top.usedPercent)}
-            </>
-          ) : (
-            "Usage"
-          )}
+          {top ? <UsageRing percent={top.usedPercent} level={level} /> : "Usage"}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72 p-3">
