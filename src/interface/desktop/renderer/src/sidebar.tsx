@@ -253,7 +253,7 @@ export function Sidebar({
       </Section>
       <Button
         variant="ghost"
-        className="settings-link h-9 w-full justify-start px-2.5 font-normal text-muted-foreground"
+        className="settings-link h-9 w-full justify-start bg-[var(--sidebar)] px-2.5 font-normal text-muted-foreground hover:bg-[var(--hover)]"
         onClick={() => setSettings(true)}
       >
         <Icon name="settings" /> Settings

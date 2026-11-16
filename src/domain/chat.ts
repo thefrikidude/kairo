@@ -49,3 +49,27 @@ export type ChatThread = {
   /** Tasks this chat handed to child chats. */
   tasks?: ChatTask[];
 };
+
+/** What an agent is doing, for the status popover; ordered from most to least urgent. */
+export type AgentState = "needs_you" | "failed" | "working" | "stalled" | "idle";
+
+/** One agent (a chat or a terminal) as the status popover lists it. */
+export type AgentStatus = {
+  /** The workspace it belongs to. */
+  id: string;
+  source: "chat" | "terminal";
+  title: string;
+  project?: string;
+  agentId?: string;
+  state: AgentState;
+  /** The question, action, error or last message that explains the state. */
+  detail?: string;
+  /** When it entered this state (milliseconds since the epoch). */
+  since: number;
+  /** A terminal agent's state is guessed from its output, not reported by the agent. */
+  inferred?: boolean;
+  /** Set when the agent is waiting on a permission request; answer it with `answerChat`. */
+  approval?: { id: string; title: string; options: { id: string; name: string; kind: string }[] };
+  /** Set when the agent asked the user something. */
+  question?: { text: string; options?: string[] };
+};

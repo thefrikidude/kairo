@@ -1301,6 +1301,12 @@ body.pane-resizing {
   flex: none;
   height: 44px;
   margin-bottom: 4px;
+  /* Stays put with a solid fill, so rows scrolled up pass under the window buttons instead of
+     showing through them. */
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--sidebar);
 }
 .app-shell.sidebar-closed .topbar-first {
   padding-left: 116px;

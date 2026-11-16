@@ -10,7 +10,7 @@ import { realpathSync } from "node:fs";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { stateDir } from "../../../infrastructure/filesystem/platform-paths.js";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { GitWorkspaces } from "../../../infrastructure/repository/git-workspaces.js";
 import { SqliteTerminalSessionStore } from "../../../infrastructure/persistence/sqlite-terminal-session-store.js";
 import { TerminalAgentDiscovery } from "../../../infrastructure/agents/terminal-agent-discovery.js";
@@ -35,7 +35,7 @@ import type {
   SessionStartMode,
 } from "../../../domain/terminal-agent.js";
 import type { WorkspaceSelection } from "../../../domain/task-workspace.js";
-import type { ChatEvent } from "../../../domain/chat.js";
+import type { AgentStatus, ChatEvent } from "../../../domain/chat.js";
 import { AcpChats, acpCommand } from "../../../infrastructure/acp/acp-chats.js";
 import { Orchestrator } from "../../../infrastructure/orchestrator/orchestrator.js";
 import type { TerminalDesktopBootstrap } from "../shared/terminal-api.js";
@@ -176,6 +176,7 @@ export async function createTerminalDesktopRuntime(
       loadState: (id) => store.chatAgentState(id),
       saveSession: (id, agentId, sessionId) => store.saveChatAgentSession(id, agentId, sessionId),
       saveConfig: (id, config) => store.saveChatConfig(id, config),
+      stallMs: Number(process.env.KAIRO_STALL_MS) || undefined,
       cachedConfig: (agentId) => store.agentConfig(agentId),
       saveConfigOptions: (agentId, options) => store.saveAgentConfig(agentId, options),
       // A chat's folder is private and new for every chat, so chats share one list per agent;
@@ -864,6 +865,35 @@ export async function createTerminalDesktopRuntime(
           ...(commands ? { commands } : {}),
           ...(tasks.length ? { tasks } : {}),
         };
+      case "chat:overview": {
+        const open = new Map(
+          store
+            .workspaces()
+            .filter((item) => !item.archivedAt && !item.removedAt)
+            .map((item) => [item.id, item]),
+        );
+        const clip = (text: string | undefined) =>
+          text && text.length > 160 ? `${text.slice(0, 159)}…` : text;
+        const items: AgentStatus[] = [];
+        for (const summary of store.chatSummaries()) {
+          const item = open.get(summary.workspaceId);
+          if (!item) continue;
+          const live = chats.status(summary.workspaceId);
+          items.push({
+            id: item.id,
+            source: "chat",
+            title: item.name ?? item.branch ?? basename(item.directory),
+            project: item.chat ? "This computer" : basename(item.repositoryPath),
+            agentId: summary.agentId,
+            ...(live ?? {
+              state: "idle" as const,
+              detail: clip(summary.lastText),
+              since: summary.lastAt ?? 0,
+            }),
+          });
+        }
+        return items;
+      }
       case "chat:send": {
         if (typeof first !== "string" || typeof second !== "string")
           throw new Error("Choose a chat and write a message.");

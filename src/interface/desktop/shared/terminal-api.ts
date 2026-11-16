@@ -20,6 +20,7 @@ import type {
   ChatEvent,
   ChatLive,
   ChatThread,
+  AgentStatus,
 } from "../../../domain/chat.js";
 import type {
   WorkspaceTerminal,
@@ -37,6 +38,7 @@ import type {
 } from "../../../infrastructure/tools/workspace-files.js";
 
 export type { ChatCommand, ChatConfigOption, ChatEvent, ChatLive, ChatThread };
+export type { AgentState, AgentStatus } from "../../../domain/chat.js";
 export type { ChatTask } from "../../../domain/delegation.js";
 export type {
   TerminalAgentInfo,
@@ -123,6 +125,8 @@ export interface TerminalDesktopApi {
   closeTerminal(id: string): Promise<void>;
   renameTerminal(id: string, title: string): Promise<WorkspaceTerminal>;
   chatThread(workspaceId: string): Promise<ChatThread>;
+  /** What every chat with a conversation is doing, for the status popover. */
+  chatOverview(): Promise<AgentStatus[]>;
   /** Sends a message to the chat's agent; the reply arrives through `onChatChanged`. */
   sendChat(workspaceId: string, text: string, agentId?: string): Promise<void>;
   /** Starts the chat's agent ahead of the first message, so its settings (model) can be shown. */

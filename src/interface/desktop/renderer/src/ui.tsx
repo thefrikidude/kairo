@@ -32,6 +32,10 @@ import { detectAgent } from "./agent-detect.js";
 import { TerminalPanel } from "./terminal-panel.js";
 import { shellLabels } from "./terminal-label.js";
 import { TopbarActions } from "./topbar-actions.js";
+import { AgentStatusMenu, useAgentStatus } from "./agent-status.js";
+
+const noWorkspaces: TaskWorkspace[] = [];
+const noTerminals: DesktopBootstrap["terminals"] = [];
 import { WorkspaceTitle } from "./workspace-title.js";
 import { TerminalTabs } from "./terminal-tabs.js";
 import { activityClass, activityLabel } from "./activity.js";
@@ -132,6 +136,11 @@ export function DesktopApp(): React.JSX.Element {
     : undefined;
   const activeTerminalId = currentTerminal?.id;
   const projectTabs = state?.terminals.filter((t) => t.workspaceId === workspace?.id) ?? [];
+  // What every agent is doing, for the status pill and popover in the top bar.
+  const agentStatus = useAgentStatus(
+    state?.workspaces ?? noWorkspaces,
+    state?.terminals ?? noTerminals,
+  );
   // Plain shells live in the right panel's Terminal tab, so the top bar only has tabs for agents.
   const agentTabs = projectTabs.filter((t) => t.sessionId);
   // Agents running in one checkout share its files, so their edits can collide.
@@ -1077,6 +1086,13 @@ export function DesktopApp(): React.JSX.Element {
             selectionVersion={selectionVersion}
           />
           <TopbarActions
+            leading={
+              <AgentStatusMenu
+                items={agentStatus}
+                agentName={(id) => state?.agents.find((agent) => agent.id === id)?.name ?? id}
+                onOpen={(id) => void chooseWorkspace(id)}
+              />
+            }
             canOpenTerminal={
               !!workspace &&
               !workspace.removedAt &&

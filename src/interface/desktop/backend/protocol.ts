@@ -15,6 +15,7 @@ const methods = new Set([
   "terminal:close",
   "terminal:rename",
   "chat:thread",
+  "chat:overview",
   "chat:append",
   "chat:send",
   "chat:prepare",

@@ -57,6 +57,7 @@ const api: DesktopApi = {
   renameTerminal: (id, title) => invoke("terminal:rename", id, title),
   chatThread: (workspaceId) => invoke("chat:thread", workspaceId),
   appendChat: (workspaceId, events, agentId) => invoke("chat:append", workspaceId, events, agentId),
+  chatOverview: () => invoke("chat:overview"),
   sendChat: (workspaceId, text, agentId) => invoke("chat:send", workspaceId, text, agentId),
   prepareChat: (workspaceId, agentId) => invoke("chat:prepare", workspaceId, agentId),
   setChatConfig: (workspaceId, configId, value) =>

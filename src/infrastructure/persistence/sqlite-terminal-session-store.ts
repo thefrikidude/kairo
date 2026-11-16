@@ -310,6 +310,30 @@ export class SqliteTerminalSessionStore {
       })),
     };
   }
+  /** Every chat that has a conversation, with its last message, for the status list. */
+  chatSummaries(): {
+    workspaceId: string;
+    agentId?: string;
+    lastKind?: ChatEvent["kind"];
+    lastText?: string;
+    lastAt?: number;
+  }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.workspace_id, t.agent_id, e.kind, e.text, e.created_at
+           FROM chat_threads t
+           JOIN chat_events e ON e.workspace_id = t.workspace_id
+            AND e.seq = (SELECT MAX(seq) FROM chat_events WHERE workspace_id = t.workspace_id)`,
+      )
+      .all() as Record<string, unknown>[];
+    return rows.map((row) => ({
+      workspaceId: String(row.workspace_id),
+      agentId: row.agent_id == null ? undefined : String(row.agent_id),
+      lastKind: row.kind as ChatEvent["kind"],
+      lastText: String(row.text),
+      lastAt: Number(row.created_at),
+    }));
+  }
   /** The settings an agent offered at its last start, if it has started before. */
   agentConfig(agentId: string): ChatConfigOption[] | undefined {
     const row = this.db

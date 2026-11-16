@@ -224,6 +224,7 @@ function registerIpc(): void {
   handle("terminal:close", "terminal:close");
   handle("terminal:rename", "terminal:rename");
   handle("chat:thread", "chat:thread");
+  handle("chat:overview", "chat:overview");
   handle("chat:append", "chat:append");
   handle("chat:send", "chat:send");
   handle("chat:prepare", "chat:prepare");

@@ -15,6 +15,7 @@ export function TopbarActions({
   terminalCount,
   onAgent,
   onPanel,
+  leading,
 }: {
   canOpenTab: boolean;
   canOpenTerminal: boolean;
@@ -26,10 +27,13 @@ export function TopbarActions({
   terminalCount: number;
   onAgent(): void;
   onPanel(tab: Tab): void;
+  /** Shown before the icons, for example the agent status pill. */
+  leading?: React.ReactNode;
 }): React.JSX.Element {
   const icon = "size-8 rounded-md text-muted-foreground hover:text-foreground";
   return (
     <div className="topbar-actions ml-auto flex shrink-0 items-center gap-0.5">
+      {leading}
       <Button
         variant="ghost"
         size="icon"

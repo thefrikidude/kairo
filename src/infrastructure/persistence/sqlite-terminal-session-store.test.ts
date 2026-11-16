@@ -341,3 +341,41 @@ test("an agent's settings are remembered so a chat can show them before the agen
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("chat summaries give each conversation's last message", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-chat-summaries-"));
+  const store = await SqliteTerminalSessionStore.open(join(root, "state.sqlite"));
+  try {
+    const make = (directory: string) =>
+      store.registerWorkspace({
+        repositoryPath: root,
+        directory,
+        kind: "folder",
+        managed: false,
+        chat: true,
+      });
+    const a = make(join(root, "a"));
+    const b = make(join(root, "b"));
+    make(join(root, "empty"));
+    store.appendChat(
+      a.id,
+      [
+        { kind: "user", text: "first" },
+        { kind: "agent", text: "last of a" },
+      ],
+      "claude",
+    );
+    store.appendChat(b.id, [{ kind: "user", text: "only of b" }], "codex");
+    const summaries = store.chatSummaries().sort((x, y) => x.lastText!.localeCompare(y.lastText!));
+    assert.deepEqual(
+      summaries.map((entry) => [entry.workspaceId, entry.agentId, entry.lastKind, entry.lastText]),
+      [
+        [a.id, "claude", "agent", "last of a"],
+        [b.id, "codex", "user", "only of b"],
+      ],
+    );
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

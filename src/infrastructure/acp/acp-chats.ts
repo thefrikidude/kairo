@@ -1,4 +1,6 @@
 import type {
+  AgentState,
+  AgentStatus,
   ChatCommand,
   ChatConfigOption,
   ChatEvent,
@@ -33,6 +35,12 @@ type Entry = {
   live: ChatLive;
   /** Stop was pressed before the agent was ready to receive the message. */
   stopped?: boolean;
+  /** When the agent last did anything (a reply, a tool call, a request), for spotting a stall. */
+  activityAt?: number;
+  /** The tool the agent is running now, for the status list. */
+  action?: string;
+  /** Why the last message ended badly, until the next message is sent. */
+  failure?: { text: string; at: number };
   /** A question the agent asked the user, waiting for the answer. */
   question?: { resolve(answer: string): void; reject(error: Error): void };
 };
@@ -55,6 +63,8 @@ export class AcpChats {
       start?: typeof AcpSession.start;
       /** Tool servers each agent session gets; `close` is called when that session ends. */
       tools?: { open(chatId: string): Promise<AcpMcpServer[]>; close(chatId: string): void };
+      /** How long a working agent may stay silent before it counts as stalled. */
+      stallMs?: number;
       /** A message to the agent has ended, however it ended. */
       finished?(chatId: string, outcome: TurnOutcome): void;
       /** Commands Kairo adds for an agent; defaults to each agent's profile. */
@@ -99,6 +109,45 @@ export class AcpChats {
     return this.entries.get(chatId)?.live.permission;
   }
 
+  /**
+   * What the agent is doing, for the status list; nothing for a chat whose agent has not run in
+   * this session (the caller shows those as idle).
+   */
+  status(
+    chatId: string,
+    now = Date.now(),
+  ): Pick<AgentStatus, "state" | "detail" | "since" | "approval" | "question"> | undefined {
+    const entry = this.entries.get(chatId);
+    if (!entry) return undefined;
+    const since = entry.activityAt ?? now;
+    if (entry.live.permission)
+      return {
+        state: "needs_you",
+        detail: entry.live.permission.title,
+        since,
+        approval: entry.live.permission,
+      };
+    if (entry.live.question)
+      return {
+        state: "needs_you",
+        detail: entry.live.question.text,
+        since,
+        question: { text: entry.live.question.text, options: entry.live.question.options },
+      };
+    if (entry.live.busy) {
+      const state: AgentState =
+        now - since > (this.deps.stallMs ?? 10 * 60_000) ? "stalled" : "working";
+      return {
+        state,
+        detail: entry.action ?? (entry.live.starting ? "Starting the agent" : "Working"),
+        since,
+      };
+    }
+    if (entry.failure)
+      return { state: "failed", detail: entry.failure.text, since: entry.failure.at };
+    return undefined;
+  }
+
   /** Puts a question to the user and waits for the answer (the next message they send). */
   ask(chatId: string, text: string, options?: string[], signal?: AbortSignal): Promise<string> {
     const entry = this.entry(chatId);
@@ -125,6 +174,7 @@ export class AcpChats {
         },
       };
       signal?.addEventListener("abort", onAbort, { once: true });
+      entry.activityAt = Date.now();
       entry.live = { ...entry.live, question: { id: randomUUID(), text, options } };
       this.changed(chatId, true);
     });
@@ -150,6 +200,9 @@ export class AcpChats {
     entry.agentId = agentId;
     entry.live = { busy: true, starting: !entry.session, text: "" };
     entry.stopped = false;
+    entry.failure = undefined;
+    entry.action = undefined;
+    entry.activityAt = Date.now();
     this.deps.append(chatId, [{ kind: "user", text }], agentId);
     this.changed(chatId, true);
     void this.run(chatId, entry, command, directory, agentId, text);
@@ -282,6 +335,7 @@ export class AcpChats {
     const label = entry.live.permission.options.find((option) => option.id === optionId)?.name;
     const title = entry.live.permission.title;
     entry.session.answer(requestId, optionId);
+    entry.activityAt = Date.now();
     entry.live = { ...entry.live, permission: undefined };
     this.deps.append(chatId, [
       { kind: "permission", text: label ? `${label}: ${title}` : `Cancelled: ${title}` },
@@ -371,16 +425,20 @@ export class AcpChats {
   private handlers(chatId: string, entry: Entry, agentId: string): AcpHandlers {
     return {
       delta: (chunk) => {
+        entry.activityAt = Date.now();
         entry.live = { ...entry.live, text: entry.live.text + chunk };
         this.changed(chatId);
       },
       item: (kind, body) => {
+        entry.activityAt = Date.now();
+        if (kind === "tool_call") entry.action = body;
         // A finished reply moves from live text into history, so it never shows twice.
         if (kind === "agent") entry.live = { ...entry.live, text: "" };
         this.deps.append(chatId, [{ kind, text: body, agentId }]);
         this.changed(chatId, true);
       },
       permission: (request) => {
+        entry.activityAt = Date.now();
         entry.live = { ...entry.live, permission: request };
         this.changed(chatId, true);
       },
@@ -442,12 +500,14 @@ export class AcpChats {
         status: entry.stopped ? "cancelled" : "failed",
         error: error instanceof Error ? error.message : String(error),
       };
+      if (outcome.status === "failed") entry.failure = { text: outcome.error!, at: Date.now() };
       if (!this.closed)
         this.deps.append(chatId, [
           { kind: "notice", text: error instanceof Error ? error.message : String(error), agentId },
         ]);
     } finally {
       entry.live = { busy: false, text: "" };
+      entry.action = undefined;
       if (!this.closed) {
         this.changed(chatId, true);
         this.deps.finished?.(chatId, outcome);

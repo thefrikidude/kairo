@@ -478,3 +478,58 @@ test("a setting picked while the agent is starting is applied once it is up", as
     chats.close();
   }
 });
+
+test("a chat reports what its agent is doing: working, stalled, needing you, failed, then idle", async () => {
+  const { chats, settled } = harness({ config: {} }, { stallMs: 150 });
+  const wait = async (ready: () => boolean) => {
+    for (let tries = 0; tries < 300 && !ready(); tries++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  try {
+    assert.equal(chats.status("c1"), undefined, "nothing is known before the agent runs");
+    await chats.send("c1", tmpdir(), "fixture", "slow work");
+    await wait(() => chats.status("c1")?.state === "working");
+    assert.equal(chats.status("c1")?.state, "working");
+    // Silent for longer than the limit counts as stalled.
+    assert.equal(chats.status("c1", Date.now() + 1000)?.state, "stalled");
+    await chats.cancel("c1");
+    await settled();
+    assert.equal(chats.status("c1"), undefined, "a stopped agent is just idle");
+
+    await chats.send("c1", tmpdir(), "fixture", "ask please");
+    await wait(() => chats.status("c1")?.state === "needs_you");
+    const waiting = chats.status("c1");
+    assert.equal(waiting?.state, "needs_you");
+    assert.equal(waiting?.detail, "Write notes.txt");
+    assert.equal(waiting?.approval?.options.length, 2);
+    chats.answer("c1", waiting!.approval!.id, "allow");
+    await settled();
+
+    await chats.send("c1", tmpdir(), "fixture", "fail now");
+    await settled();
+    const failed = chats.status("c1");
+    assert.equal(failed?.state, "failed");
+    assert.match(failed?.detail ?? "", /failed on purpose/);
+    // Sending again clears the failure.
+    await chats.send("c1", tmpdir(), "fixture", "hello");
+    await settled();
+    assert.equal(chats.status("c1"), undefined);
+  } finally {
+    chats.close();
+  }
+});
+
+test("a question the agent asks shows as needing the user", async () => {
+  const { chats } = harness();
+  try {
+    const answer = chats.ask("c1", "Which colour?", ["red", "blue"]);
+    const status = chats.status("c1");
+    assert.equal(status?.state, "needs_you");
+    assert.deepEqual(status?.question, { text: "Which colour?", options: ["red", "blue"] });
+    chats.answerQuestion("c1", "red");
+    assert.equal(await answer, "red");
+    assert.equal(chats.status("c1"), undefined);
+  } finally {
+    chats.close();
+  }
+});
