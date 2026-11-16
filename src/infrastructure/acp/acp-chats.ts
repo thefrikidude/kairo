@@ -19,6 +19,7 @@ import {
 } from "./acp-session.js";
 
 import { localCommands as profileCommands, type LocalCommand } from "./acp-profiles.js";
+import { buildHandoff } from "./handoff.js";
 
 export { acpCommand } from "./acp-profiles.js";
 
@@ -109,6 +110,24 @@ export class AcpChats {
         config: Record<string, string>;
       };
       saveSession?(chatId: string, agentId: string, sessionId: string): void;
+      /** The conversation this agent had in this chat; each agent keeps its own. */
+      sessionFor?(chatId: string, agentId: string): string | undefined;
+      /** The chat's journal, for telling an agent what it missed. */
+      history?(chatId: string): ChatEvent[];
+      /** How far the journal had already been passed on to this agent. */
+      handoffMark?(chatId: string, agentId: string): number;
+      saveHandoff?(
+        chatId: string,
+        record: {
+          agentId: string;
+          upToSeq: number;
+          strategy: string;
+          items: number;
+          omitted: number;
+        },
+      ): void;
+      /** The name shown for an agent. */
+      agentName?(agentId: string): string;
       saveConfig?(chatId: string, config: Record<string, string>): void;
       /** Commands this agent offered before, shown until its process has started. */
       cachedCommands?(
@@ -522,7 +541,11 @@ export class AcpChats {
     if (entry.session) return Promise.resolve(entry.session);
     entry.starting ??= (async () => {
       const saved = this.deps.loadState?.(chatId);
-      const earlier = saved?.agentId === agentId ? saved.sessionId : undefined;
+      const earlier = this.deps.sessionFor
+        ? this.deps.sessionFor(chatId, agentId)
+        : saved?.agentId === agentId
+          ? saved.sessionId
+          : undefined;
       const session = await (this.deps.start ?? AcpSession.start)(
         command,
         directory,
@@ -731,7 +754,32 @@ export class AcpChats {
       await entry.applying;
       entry.live = { ...entry.live, starting: false };
       this.changed(chatId, true);
-      if (entry.lostContext !== undefined) {
+      const name = (id?: string) => (id ? (this.deps.agentName?.(id) ?? id) : "Agent");
+      // An agent that did not take part in earlier turns is told what it missed, ahead of the
+      // message. If its own conversation could not be picked up it gets all of it.
+      const handoff = this.deps.history
+        ? buildHandoff({
+            events: this.deps.history(chatId),
+            target: agentId,
+            resumed: session.resumed,
+            mark: this.deps.handoffMark?.(chatId, agentId) ?? 0,
+            name,
+          })
+        : undefined;
+      if (handoff) {
+        const why =
+          entry.lostContext !== undefined
+            ? ` (its own earlier conversation could not be resumed: ${entry.lostContext})`
+            : "";
+        const omitted = handoff.omitted ? `, ${handoff.omitted} older left out` : "";
+        this.deps.append(chatId, [
+          {
+            kind: "notice",
+            text: `Sent ${name(agentId)} the conversation so far: ${handoff.items} ${handoff.items === 1 ? "item" : "items"}${omitted}${why}.`,
+            agentId,
+          },
+        ]);
+      } else if (entry.lostContext !== undefined) {
         this.deps.append(chatId, [
           {
             kind: "notice",
@@ -739,14 +787,23 @@ export class AcpChats {
             agentId,
           },
         ]);
-        entry.lostContext = undefined;
       }
+      entry.lostContext = undefined;
       if (entry.stopped) outcome = { status: "cancelled" };
       else {
+        let reply: string | undefined;
+        const before = entry.activityAt;
         try {
-          const reason = await session.prompt(text);
-          if (reason === "cancelled") outcome = { status: "cancelled" };
+          reply = await session.prompt(handoff ? handoff.text + text : text);
+          if (reply === "cancelled") outcome = { status: "cancelled" };
         } finally {
+          // The history counts as delivered once the agent has answered or started working; a
+          // message that failed before that is sent with it again next time.
+          if (
+            handoff &&
+            ((reply !== undefined && reply !== "cancelled") || entry.activityAt !== before)
+          )
+            this.deps.saveHandoff?.(chatId, { agentId, ...handoff });
           // Now the conversation exists, so this is the one to resume next time.
           this.deps.saveSession?.(chatId, agentId, session.sessionId);
         }
