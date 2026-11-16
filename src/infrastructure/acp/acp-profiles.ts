@@ -79,7 +79,20 @@ const claude: AgentProfile = {
   ],
 };
 
-const profiles: Record<string, AgentProfile> = { claude };
+const codex: AgentProfile = {
+  command(path) {
+    const env: NodeJS.ProcessEnv = path ? { PATH: path } : {};
+    const override = process.env.KAIRO_ACP_AGENT;
+    if (override) {
+      const [command, ...args] = JSON.parse(override) as string[];
+      if (command) return { command, args, env };
+    }
+    // Pinned like the Claude adapter. @zed-industries/codex-acp is deprecated in favour of this one.
+    return { command: "npx", args: ["-y", "@agentclientprotocol/codex-acp@2.6.0"], env };
+  },
+};
+
+const profiles: Record<string, AgentProfile> = { claude, codex };
 
 /** Agents Kairo can chat with over ACP, and how to start each one's ACP adapter. */
 export function acpCommand(

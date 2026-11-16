@@ -122,8 +122,11 @@ async function launch() {
 
   const agent = `#!${process.execPath}\n${await readFile(join(repo, "scripts/verify/fixtures/agent-activity.cjs"), "utf8")}`;
   // --real-claude leaves the real `claude` on PATH, for chats that must talk to the real adapter.
-  for (const name of flags["real-claude"] ? ["codex"] : ["codex", "claude"])
-    await writeFile(join(bin, name), agent, { mode: 0o755 });
+  // --real-codex does the same for `codex` (its chats use the real Codex adapter).
+  const shims = ["codex", "claude"].filter(
+    (name) => !flags[`real-${name === "codex" ? "codex" : "claude"}`],
+  );
+  for (const name of shims) await writeFile(join(bin, name), agent, { mode: 0o755 });
 
   const { SqliteTerminalSessionStore } = await import(pathToFileURL(store).href);
   const { GitWorkspaces } = await import(

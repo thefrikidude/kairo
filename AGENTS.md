@@ -104,7 +104,9 @@ Only the main window is trusted for IPC. Keep it that way.
 - Kairo has no built-in model engine, API-key settings, or automatic agent delegation today.
 - In progress: a chat mode that talks to agents through ACP, which here means Agent Client
   Protocol (UI to one agent), not Agent Communication Protocol. It uses the pinned
-  `@agentclientprotocol/sdk` and starts with `@agentclientprotocol/claude-agent-acp`. Terminals stay
+  `@agentclientprotocol/sdk` and starts with `@agentclientprotocol/claude-agent-acp`; Codex
+  chats use `@agentclientprotocol/codex-acp` (profiles are in `acp-profiles.ts`; Codex sends a
+  command's output in `_meta.terminal_output_delta`, not in `content`). Terminals stay
   PTY-based and fully working; chat is an additional mode.
 - Not built: A2A-shaped tasks for hand-off between agents (`delegated_from` on sessions is the only
   groundwork), and a background daemon. `docs/acp-a2a-groundwork.md` has the plan and the reasoning.
