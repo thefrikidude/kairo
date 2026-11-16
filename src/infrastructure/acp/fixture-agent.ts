@@ -116,6 +116,55 @@ agent({ name: "kairo-fixture-agent" })
       await say(allowed ? "Done." : "Understood, I did not write it.");
       return { stopReason: "end_turn" };
     }
+    if (text.startsWith("codex edit")) {
+      // An edit as a diff and a command that exits with an error, the way Codex reports them.
+      const tool = (id: string, fields: Record<string, unknown>) =>
+        client.notify(methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: { toolCallId: id, ...fields } as never,
+        });
+      await tool("t-edit", {
+        sessionUpdate: "tool_call",
+        title: "Editing files",
+        kind: "edit",
+        status: "in_progress",
+        content: [{ type: "diff", path: "/p/d.txt", oldText: "a\n", newText: "b\nc\n" }],
+      });
+      await tool("t-edit", { sessionUpdate: "tool_call_update", status: "completed" });
+      await tool("t-fail", { sessionUpdate: "tool_call", title: "false", kind: "execute" });
+      await tool("t-fail", {
+        sessionUpdate: "tool_call_update",
+        status: "completed",
+        _meta: { terminal_exit: { exit_code: 2 } },
+      });
+      await say("done");
+      return { stopReason: "end_turn" };
+    }
+    if (text.startsWith("pieces")) {
+      // Streams a command's output in _meta pieces, the way Codex does, with nothing in content.
+      const tool = (fields: Record<string, unknown>) =>
+        client.notify(methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: { toolCallId: "t-pieces", ...fields } as never,
+        });
+      await tool({
+        sessionUpdate: "tool_call",
+        title: "echo hi",
+        kind: "execute",
+        status: "in_progress",
+      });
+      await tool({
+        sessionUpdate: "tool_call_update",
+        _meta: { terminal_output_delta: { data: "hi\n" } },
+      });
+      await tool({
+        sessionUpdate: "tool_call_update",
+        status: "completed",
+        _meta: { terminal_output_delta: { data: "there\n" } },
+      });
+      await say("done");
+      return { stopReason: "end_turn" };
+    }
     if (text.startsWith("bg ")) {
       // "bg <output file>": starts a command in the background; the call completes at once.
       const file = text.slice(3).trim();

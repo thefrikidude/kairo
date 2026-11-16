@@ -138,3 +138,39 @@ test("a conversation the agent no longer has starts a new one", async () => {
     session.close();
   }
 });
+
+test("a command's output streamed in pieces is put back together", async () => {
+  const { handlers } = record();
+  const outputs: (string | undefined)[] = [];
+  const session = await AcpSession.start(fixture, tmpdir(), {
+    ...handlers,
+    tool: (call) => outputs.push(call.output),
+  });
+  try {
+    await session.prompt("pieces");
+    assert.deepEqual(outputs.filter(Boolean), ["hi\n", "hi\nthere\n"]);
+  } finally {
+    session.close();
+  }
+});
+
+test("an edit's diff becomes text and a non-zero exit code fails the call", async () => {
+  const { handlers } = record();
+  const calls = new Map<string, { output?: string; status?: string }>();
+  const session = await AcpSession.start(fixture, tmpdir(), {
+    ...handlers,
+    tool: (call) =>
+      // Like the store: a field an update leaves out keeps its earlier value.
+      calls.set(call.id, {
+        ...calls.get(call.id),
+        ...Object.fromEntries(Object.entries(call).filter(([, value]) => value !== undefined)),
+      }),
+  });
+  try {
+    await session.prompt("codex edit");
+    assert.equal(calls.get("t-edit")?.output, "/p/d.txt\n- a\n+ b\n+ c");
+    assert.equal(calls.get("t-fail")?.status, "failed");
+  } finally {
+    session.close();
+  }
+});

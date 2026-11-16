@@ -121,6 +121,7 @@ test("elapsed time reads in seconds, minutes and hours, and stops when the call 
 test("a card is headed by the tool's name, with Bash for a shell command", () => {
   assert.equal(toolName(call("t", { name: "Read" })), "Read");
   assert.equal(toolName(call("t", { kind: "execute" })), "Bash");
+  assert.equal(toolName(call("t", { name: "exec_command", kind: "execute" })), "Bash");
   assert.equal(toolName(undefined), "Tool");
 });
 

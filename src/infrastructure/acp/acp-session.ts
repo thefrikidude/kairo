@@ -95,6 +95,18 @@ export function chatConfig(options: SessionConfigOption[] | null | undefined): C
   });
 }
 
+/** One edit as text: the file, then the old lines with "-" and the new lines with "+". */
+function diffText(block: { path?: string; oldText?: string | null; newText?: string }): string {
+  const lines = (text: string | null | undefined, mark: string) =>
+    text
+      ? text
+          .replace(/\n$/, "")
+          .split("\n")
+          .map((line) => `${mark} ${line}`)
+      : [];
+  return [block.path, ...lines(block.oldText, "-"), ...lines(block.newText, "+")].join("\n");
+}
+
 function toolUpdate(update: {
   toolCallId: string;
   title?: string | null;
@@ -104,7 +116,15 @@ function toolUpdate(update: {
   rawOutput?: unknown;
   name?: string | null;
   _meta?: unknown;
-  content?: { type: string; content?: { type?: string; text?: string } }[] | null;
+  content?:
+    | {
+        type: string;
+        content?: { type?: string; text?: string };
+        path?: string;
+        oldText?: string | null;
+        newText?: string;
+      }[]
+    | null;
 }): AcpToolUpdate {
   const input = update.rawInput as
     { command?: unknown; run_in_background?: unknown; description?: unknown } | null | undefined;
@@ -118,14 +138,21 @@ function toolUpdate(update: {
       ? update.rawOutput
       : update.content?.find((block) => block.type === "content" && block.content?.type === "text")
           ?.content?.text;
+  // An edit comes as diffs: Kairo shows what changed as lines marked + and -.
+  const diffs = update.content?.filter((block) => block.type === "diff" && block.path) ?? [];
+  const changes = diffs.length ? diffs.map(diffText).join("\n") : undefined;
+  // Codex reports how a command ended here; a command that failed is a failed call.
+  const exit = (update._meta as { terminal_exit?: { exit_code?: unknown } } | null | undefined)
+    ?.terminal_exit?.exit_code;
+  const failed = typeof exit === "number" && exit !== 0;
   return {
     id: update.toolCallId,
     title: update.title ?? undefined,
     kind: update.kind ?? undefined,
-    status: update.status ?? undefined,
+    status: failed ? "failed" : (update.status ?? undefined),
     command: typeof input?.command === "string" ? input.command : undefined,
     background: input?.run_in_background === true ? true : undefined,
-    output: text,
+    output: text ?? changes,
     name: update.name ?? claude?.toolName ?? undefined,
     description: typeof input?.description === "string" ? input.description : undefined,
     parentId: claude?.parentToolUseId,
@@ -142,6 +169,8 @@ type Live = {
   replaying: boolean;
   buffer: string;
   options: ChatConfigOption[];
+  /** Output so far of commands whose agent streams it in `_meta` pieces (Codex), by call id. */
+  streamed: Map<string, string>;
 };
 
 /** One agent process and its ACP conversation. */
@@ -217,7 +246,7 @@ export class AcpSession {
         throw friendly(error);
       });
 
-    const live: Live = { replaying: false, buffer: "", options: [] };
+    const live: Live = { replaying: false, buffer: "", options: [], streamed: new Map() };
     const flush = () => {
       if (live.buffer) handlers.item("agent", live.buffer);
       live.buffer = "";
@@ -275,7 +304,19 @@ export class AcpSession {
           }
           break;
         case "tool_call_update":
-          if (!live.replaying) handlers.tool?.(toolUpdate(update));
+          if (!live.replaying) {
+            const call = toolUpdate(update);
+            // Codex sends a command's output as pieces in _meta, so they are put back together.
+            const piece = (
+              update._meta as { terminal_output_delta?: { data?: unknown } } | null | undefined
+            )?.terminal_output_delta?.data;
+            if (typeof piece === "string") {
+              const all = (live.streamed.get(update.toolCallId) ?? "") + piece;
+              live.streamed.set(update.toolCallId, all);
+              call.output ??= all;
+            }
+            handlers.tool?.(call);
+          }
           break;
       }
     });

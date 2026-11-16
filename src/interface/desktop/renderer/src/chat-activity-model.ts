@@ -134,7 +134,8 @@ export function elapsed(tool: ChatToolCall, now: number): string {
 /** The tool's name for a card heading: "Bash" for a shell command, else what the agent called it. */
 export function toolName(tool?: ChatToolCall): string {
   if (!tool) return "Tool";
-  if (tool.name) return tool.name;
+  // Claude names its tools plainly (Bash, Read); another agent's raw names (exec_command) are not shown.
+  if (tool.name && !tool.name.includes("_")) return tool.name;
   if (tool.kind === "execute") return "Bash";
   return tool.kind ? tool.kind[0]!.toUpperCase() + tool.kind.slice(1) : "Tool";
 }
