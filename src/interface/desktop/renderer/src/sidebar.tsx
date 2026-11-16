@@ -106,13 +106,16 @@ export function Sidebar({
     list
       .filter((item) => !item.parentChatId || !list.some((other) => other.id === item.parentChatId))
       .map((item) => {
-        const tasks = list.filter((other) => other.parentChatId === item.id);
+        // Tasks read in the order they were started, not newest first like the list around them.
+        const tasks = list
+          .filter((other) => other.parentChatId === item.id)
+          .sort((a, b) => a.createdAt - b.createdAt);
         return (
           <Fragment key={item.id}>
             {renderWorkspace(item)}
             {tasks.length > 0 && (
               <div
-                className="ml-4 border-l border-border pl-1"
+                className="task-tree"
                 role="group"
                 aria-label={`Tasks of ${item.name ?? "this workspace"}`}
               >

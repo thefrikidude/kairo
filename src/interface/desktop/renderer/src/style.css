@@ -286,6 +286,34 @@ button svg {
   min-width: 0;
   border-radius: 7px;
 }
+/* Tasks an orchestrator started: a line down from the parent's name with a tick to each task. */
+.task-tree {
+  margin-left: 22px;
+}
+.task-tree > .session-row::before,
+.task-tree > .session-row::after {
+  content: "";
+  position: absolute;
+  left: 30px;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  pointer-events: none;
+}
+.task-tree > .session-row::before {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.task-tree > .session-row:first-child::before {
+  top: -4px;
+}
+.task-tree > .session-row:last-child::before {
+  bottom: 50%;
+}
+.task-tree > .session-row::after {
+  top: 50%;
+  width: 14px;
+  height: 1px;
+}
 .session-row:hover,
 .session-row.selected {
   background: var(--hover);
