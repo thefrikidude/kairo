@@ -112,8 +112,27 @@ export async function createTerminalDesktopRuntime(
   const orchestrator: Orchestrator = new Orchestrator({
     store,
     chats: () => chats,
-    // A child chat has its own private folder like any chat, but its agent works in the parent's.
-    createChild: async (parent, title) => {
+    createChild: async (parent, title, isolation) => {
+      // Inside a Git project a task gets its own worktree unless asked to share; elsewhere it
+      // shares the parent's folder. Asking for a worktree outside Git fails with Git's reason.
+      const inGit =
+        !parent.chat &&
+        (await git.refs(parent.repositoryPath).then(
+          (r) => r.git,
+          () => false,
+        ));
+      if (isolation === "worktree" || (isolation !== "shared" && inGit)) {
+        const child = await lifecycle.createForTask({
+          project: parent.repositoryPath,
+          name: title,
+          // The child starts from the parent's branch, so it sees the work committed there.
+          baseRef: parent.branch,
+          parentChatId: parent.id,
+        });
+        emit("sessions:changed", undefined);
+        return { id: child.id, directory: child.directory };
+      }
+      // A shared child still has a private chat folder of its own; its agent works in the parent's.
       const root = chatsRoot();
       await mkdir(root, { recursive: true, mode: 0o700 });
       const resolvedRoot = await realpath(root);
@@ -129,7 +148,7 @@ export async function createTerminalDesktopRuntime(
         parentChatId: parent.id,
       });
       emit("sessions:changed", undefined);
-      return child;
+      return { id: child.id, directory: parent.directory };
     },
     agents: async () => {
       // Children start their agents without going through chat:send, so find the paths here.

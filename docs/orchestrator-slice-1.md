@@ -87,10 +87,14 @@ come back to the orchestrator. `pnpm check`, `pnpm test` and `pnpm format:check`
 
 Built as planned, with these differences:
 
-- **No worktrees yet.** A child chat has its own private chat folder, but its agent works in the
-  parent's folder. A workspace's `directory` is unique and worktree creation is a background
-  operation that does not return a workspace, so isolation needs its own change. Until then,
-  children that edit files in one project can step on each other; give them non-overlapping work.
+- **Worktrees are built (follow-up to slice 1).** `delegate_task` takes `isolation`: `worktree` or
+  `shared`. Inside a Git project the default is a worktree: a new branch `kairo/<title>-…` made
+  from the parent's branch (its committed work, not uncommitted changes), created and set up with
+  the project's own setup script before the call returns. Where there is no Git, or with
+  `shared`, the child works in the parent's folder. A worktree child is an ordinary workspace
+  with `parent_chat_id` set, so it shows nested under its orchestrator in the project, can be
+  reviewed in the review panel and is deleted like any worktree. Merging a child's branch back is
+  left to the user. Any workspace's chat can orchestrate, not only chats on this computer.
 - **`task_status` has no diff stats** and `orchestrator_capabilities` lists agents, not models.
   Both need the review code and a running agent, and neither blocks delegation.
 - **`delegate_task` also takes `model` and `effort`**, in the agent's own names (Claude: `haiku`,

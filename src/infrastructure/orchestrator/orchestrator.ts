@@ -56,8 +56,15 @@ export class Orchestrator {
     private readonly deps: {
       store: OrchestratorStore;
       chats(): AcpChats;
-      /** Makes the chat a task runs in; it works in the parent's folder. */
-      createChild(parent: TaskWorkspace, title: string): Promise<{ id: string }> | { id: string };
+      /**
+       * Makes the chat a task runs in and says which folder its agent works in: an isolated
+       * worktree, or the parent's own folder. `isolation` is what the caller asked for, if anything.
+       */
+      createChild(
+        parent: TaskWorkspace,
+        title: string,
+        isolation?: "worktree" | "shared",
+      ): Promise<{ id: string; directory: string }> | { id: string; directory: string };
       agents(): Promise<{ id: string; name: string; installed: boolean }[]>;
       changed(chatId: string): void;
       maxChildren?: number;
@@ -68,8 +75,9 @@ export class Orchestrator {
 
   /** The tool server for one chat's agent session, or none for a chat that may not delegate. */
   async open(chatId: string): Promise<AcpMcpServer[]> {
+    // Any workspace's chat may orchestrate, but a task's own chat may not (no nested delegation).
     const chat = this.deps.store.workspace(chatId);
-    if (!chat?.chat || chat.parentChatId) return [];
+    if (!chat || chat.parentChatId) return [];
     const url = await this.server.listen();
     const token = randomBytes(32).toString("base64url");
     const now = Date.now();
@@ -242,7 +250,7 @@ export class Orchestrator {
   private async delegate(scope: McpScope, args: Record<string, unknown>, signal: AbortSignal) {
     const { store } = this.deps;
     const parent = store.workspace(scope.chatId);
-    if (!parent?.chat) throw new Error("This chat cannot delegate.");
+    if (!parent || parent.parentChatId) throw new Error("This chat cannot delegate.");
     const requestId = optional(args.clientRequestId, "clientRequestId", 128);
     const wait = args.mode === "wait";
     const timeout = Math.min(
@@ -267,7 +275,11 @@ export class Orchestrator {
       if (!["approval-required", "auto-accept-edits"].includes(permissions))
         throw new Error("permissions must be approval-required or auto-accept-edits.");
       const title = optional(args.title, "title", 80) ?? clip(text.split("\n")[0]!, 60)!;
-      const child = await this.deps.createChild(parent, title);
+      const asked = optional(args.isolation, "isolation", 16);
+      if (asked && asked !== "worktree" && asked !== "shared")
+        throw new Error("isolation must be worktree or shared.");
+      const isolation = asked as "worktree" | "shared" | undefined;
+      const child = await this.deps.createChild(parent, title, isolation);
       // Chosen like the user would in the chat: applied when the child's agent starts, using the
       // agent's own value names (for Claude, "haiku" or "sonnet"; "low" or "high" for effort).
       const chosen: Record<string, string> = {};
@@ -284,14 +296,14 @@ export class Orchestrator {
         title,
         status: "queued",
         requestId,
-        workDirectory: parent.directory,
+        workDirectory: child.directory,
       });
       taskId = task.id;
       // The child sees only the task (and its role), never the parent's conversation.
       this.plans.set(task.id, {
         agentId,
         permissions,
-        directory: parent.directory,
+        directory: child.directory,
         prompt: role ? `You are acting as a ${role} agent for this task.\n\n${text}` : text,
       });
       this.queue.push(task.id);
@@ -318,6 +330,12 @@ export class Orchestrator {
             mode: { type: "string", enum: ["async", "wait"] },
             timeoutMs: { type: "number", description: "Longest wait in mode wait (max 600000)." },
             permissions: { type: "string", enum: ["approval-required", "auto-accept-edits"] },
+            isolation: {
+              type: "string",
+              enum: ["worktree", "shared"],
+              description:
+                "worktree: the child works in its own Git worktree and branch, so parallel children cannot overwrite each other (the default inside a Git project). shared: it works in this chat's own folder.",
+            },
             model: {
               type: "string",
               description:

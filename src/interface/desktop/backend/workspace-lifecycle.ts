@@ -46,6 +46,7 @@ export class WorkspaceLifecycle {
       ...(await this.git.describe(operation.directory)),
       managed: true,
       baseCommit: operation.baseCommit,
+      parentChatId: operation.parentChatId,
     });
     operation.workspaceId = workspace.id;
     this.store.updateWorkspace(workspace.id, { name: operation.name });
@@ -107,16 +108,50 @@ export class WorkspaceLifecycle {
       if (input.agentId) await this.launch(workspace.id, input.agentId);
       return;
     }
-    const preferences = this.store.preferences(project.repositoryPath);
+    await this.prepare({
+      project: project.repositoryPath,
+      name: input.name,
+      branch: input.selection.branch || undefined,
+      baseRef: input.selection.baseRef,
+      agentId: input.agentId,
+    });
+  }
+  /**
+   * Creates a worktree for a task an orchestrator chat started and waits until it is ready to
+   * use (checked out, files copied, setup script run). A failure is thrown with its reason.
+   */
+  async createForTask(input: {
+    project: string;
+    name: string;
+    baseRef?: string;
+    parentChatId: string;
+  }): Promise<TaskWorkspace> {
+    if (this.closed) throw new Error("Kairo is shutting down.");
+    const operation = await this.prepare({
+      ...input,
+      project: (await this.git.describe(input.project)).repositoryPath,
+    });
+    await this.runs.get(operation.id)?.promise;
+    const workspace = operation.workspaceId
+      ? this.store.workspace(operation.workspaceId)
+      : undefined;
+    if (operation.phase !== "ready" || !workspace)
+      throw new Error(operation.error ?? "The worktree could not be prepared.");
+    return workspace;
+  }
+  /** Plans a worktree and starts preparing it in the background. */
+  private async prepare(input: {
+    project: string;
+    name: string;
+    branch?: string;
+    baseRef?: string;
+    agentId?: string;
+    parentChatId?: string;
+  }): Promise<WorkspaceOperation> {
+    const preferences = this.store.preferences(input.project);
     const baseRef =
-      input.selection.baseRef ||
-      (await this.git.refs(project.repositoryPath, preferences.baseRef)).defaultRef;
-    const plan = await this.git.plan(
-      project.repositoryPath,
-      input.name,
-      input.selection.branch || undefined,
-      baseRef,
-    );
+      input.baseRef || (await this.git.refs(input.project, preferences.baseRef)).defaultRef;
+    const plan = await this.git.plan(input.project, input.name, input.branch, baseRef);
     const operation: WorkspaceOperation = {
       id: randomUUID(),
       repositoryPath: plan.repositoryPath,
@@ -125,6 +160,7 @@ export class WorkspaceLifecycle {
       baseCommit: plan.baseCommit,
       name: input.name.trim(),
       agentId: input.agentId,
+      parentChatId: input.parentChatId,
       preferences,
       copiedPaths: [],
       phase: "checkout",
@@ -133,6 +169,7 @@ export class WorkspaceLifecycle {
     };
     this.save(operation);
     this.run(operation);
+    return operation;
   }
   cancel(id: string): void {
     const run = this.runs.get(id);

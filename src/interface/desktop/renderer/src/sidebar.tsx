@@ -101,6 +101,27 @@ export function Sidebar({
       return next;
     });
   const pinned = (state?.workspaces ?? []).filter((w) => w.pinned && !w.archivedAt && !w.removedAt);
+  /** Rows for a list of workspaces, with the tasks an orchestrator started nested under it. */
+  const nested = (list: TaskWorkspace[]) =>
+    list
+      .filter((item) => !item.parentChatId || !list.some((other) => other.id === item.parentChatId))
+      .map((item) => {
+        const tasks = list.filter((other) => other.parentChatId === item.id);
+        return (
+          <Fragment key={item.id}>
+            {renderWorkspace(item)}
+            {tasks.length > 0 && (
+              <div
+                className="ml-4 border-l border-border pl-1"
+                role="group"
+                aria-label={`Tasks of ${item.name ?? "this workspace"}`}
+              >
+                {tasks.map(renderWorkspace)}
+              </div>
+            )}
+          </Fragment>
+        );
+      });
   const row =
     "sidebar-nav-row h-9 w-full justify-start gap-3 px-2.5 text-sm font-normal text-foreground";
   return (
@@ -173,7 +194,7 @@ export function Sidebar({
                 </Button>
               </div>
               <div hidden={collapsed[group.path]}>
-                {group.workspaces.filter((item) => !item.pinned).map(renderWorkspace)}
+                {nested(group.workspaces.filter((item) => !item.pinned))}
                 {state?.operations
                   .filter(
                     (op) =>
@@ -224,26 +245,7 @@ export function Sidebar({
           </Button>
         }
       >
-        {chats
-          .filter((chat) => !chat.parentChatId || !chats.some((c) => c.id === chat.parentChatId))
-          .map((chat) => {
-            // Tasks an orchestrator chat started sit under it.
-            const tasks = chats.filter((c) => c.parentChatId === chat.id);
-            return (
-              <Fragment key={chat.id}>
-                {renderWorkspace(chat)}
-                {tasks.length > 0 && (
-                  <div
-                    className="ml-4 border-l border-border pl-1"
-                    role="group"
-                    aria-label={`Tasks of ${chat.name ?? "this chat"}`}
-                  >
-                    {tasks.map(renderWorkspace)}
-                  </div>
-                )}
-              </Fragment>
-            );
-          })}
+        {nested(chats)}
         {!chats.length && <p className="empty-session-list">No chats yet</p>}
       </Section>
       <Button

@@ -54,6 +54,8 @@ export type WorkspaceOperation = {
   branch?: string;
   baseCommit?: string;
   agentId?: string;
+  /** Set when an orchestrator chat asked for this worktree for one of its tasks. */
+  parentChatId?: string;
   workspaceId?: string;
   phase: "checkout" | "copy" | "setup" | "ready" | "failed" | "cancelled" | "interrupted";
   preferences: ProjectPreferences;

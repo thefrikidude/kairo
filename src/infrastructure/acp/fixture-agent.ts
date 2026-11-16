@@ -148,6 +148,10 @@ agent({ name: "kairo-fixture-agent" })
       await say(body.result.content[0]!.text);
       return { stopReason: "end_turn" };
     }
+    if (text.startsWith("cwd?")) {
+      await say(`Cwd: ${process.cwd()}`);
+      return { stopReason: "end_turn" };
+    }
     if (text.startsWith("tools?")) {
       await say(`Tools: ${toolServers.join(",") || "none"}`);
       return { stopReason: "end_turn" };

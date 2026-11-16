@@ -32,10 +32,18 @@ async function setup(maxChildren?: number) {
     });
   };
   let children = 0;
+  /** What createChild was asked for, and the folders it handed out as "worktrees". */
+  const created: { isolation?: string; directory: string }[] = [];
   const orchestrator: Orchestrator = new Orchestrator({
     store,
     chats: () => chats,
-    createChild: (parent, title) => makeChat(`child-${++children}-${title.slice(0, 8)}`, parent.id),
+    createChild: (parent, title, isolation) => {
+      const child = makeChat(`child-${++children}-${title.slice(0, 8)}`, parent.id);
+      // A "worktree" is a folder of its own; anything else works in the parent's folder.
+      const directory = isolation === "worktree" ? child.directory : parent.directory;
+      created.push({ isolation, directory });
+      return { id: child.id, directory };
+    },
     agents: async () => [
       { id: "fixture", name: "Fixture", installed: true },
       { id: "missing", name: "Missing", installed: false },
@@ -85,7 +93,18 @@ async function setup(maxChildren?: number) {
     store.close();
     await rm(dir, { recursive: true, force: true });
   };
-  return { store, chats, orchestrator, parent, server: server!, rpc, call, makeChat, done };
+  return {
+    store,
+    chats,
+    orchestrator,
+    parent,
+    server: server!,
+    rpc,
+    call,
+    makeChat,
+    created,
+    done,
+  };
 }
 
 test("the tool server refuses calls without a valid token", async () => {
@@ -360,6 +379,45 @@ test("tasks still unfinished when the app restarts are marked interrupted", asyn
     });
     store.interruptTasks();
     assert.equal(store.task("t-old")?.status, "interrupted");
+  } finally {
+    await done();
+  }
+});
+
+test("a task can ask for its own worktree, and its agent works there", async () => {
+  const { call, created, parent, done } = await setup();
+  try {
+    const own = await call("delegate_task", { task: "cwd?", isolation: "worktree", mode: "wait" });
+    const shared = await call("delegate_task", { task: "cwd?", mode: "wait" });
+    assert.deepEqual(
+      created.map((item) => item.isolation),
+      ["worktree", undefined],
+    );
+    assert.ok(created[0]!.directory !== parent.directory);
+    assert.ok(own.summary.endsWith(created[0]!.directory.split("/").at(-1)));
+    assert.ok(shared.summary.endsWith(parent.directory.split("/").at(-1)));
+    assert.match(
+      (await call("delegate_task", { task: "x", isolation: "elsewhere" })).error,
+      /isolation must be/,
+    );
+  } finally {
+    await done();
+  }
+});
+
+test("a chat in a project workspace can delegate too, not only chats on this computer", async () => {
+  const { store, orchestrator, makeChat, done } = await setup();
+  try {
+    const project = store.registerWorkspace({
+      repositoryPath: "/project",
+      directory: "/project",
+      kind: "folder",
+      managed: false,
+      chat: false,
+    });
+    assert.equal((await orchestrator.open(project.id)).length, 1);
+    // A task's own chat, wherever it lives, never gets the tools.
+    assert.deepEqual(await orchestrator.open(makeChat("kid", project.id).id), []);
   } finally {
     await done();
   }

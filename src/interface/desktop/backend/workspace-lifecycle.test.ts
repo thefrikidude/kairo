@@ -119,3 +119,49 @@ test("background workspace creation, default refs, failed setup retry, cancellat
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a task's worktree is ready when createForTask returns and belongs to its orchestrator chat", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "kairo-task-tree-"))),
+    repo = join(root, "repo"),
+    plain = join(root, "plain");
+  await mkdir(repo);
+  await mkdir(plain);
+  const gitCommand = (args: string[]) => execute("git", ["-C", repo, ...args]);
+  await gitCommand(["init", "-b", "main"]);
+  await writeFile(join(repo, "README.md"), "base");
+  await gitCommand(["add", "."]);
+  await gitCommand(["-c", "user.name=F", "-c", "user.email=a@b.test", "commit", "-m", "base"]);
+  const store = await SqliteTerminalSessionStore.open(join(root, "state.sqlite")),
+    lifecycle = new WorkspaceLifecycle(
+      store,
+      new GitWorkspaces(join(root, "trees")),
+      () => {},
+      async () => {},
+    );
+  try {
+    const [a, b] = await Promise.all([
+      lifecycle.createForTask({ project: repo, name: "Task A", parentChatId: "chat-1" }),
+      lifecycle.createForTask({ project: repo, name: "Task B", parentChatId: "chat-1" }),
+    ]);
+    assert.notEqual(a.directory, b.directory);
+    for (const tree of [a, b]) {
+      assert.equal(tree.kind, "worktree");
+      assert.equal(tree.managed, true);
+      assert.equal(store.workspace(tree.id)?.parentChatId, "chat-1");
+      assert.equal(await readFile(join(tree.directory, "README.md"), "utf8"), "base");
+    }
+    // Each task edits its own copy.
+    await writeFile(join(a.directory, "README.md"), "changed in a");
+    assert.equal(await readFile(join(b.directory, "README.md"), "utf8"), "base");
+    assert.equal(await readFile(join(repo, "README.md"), "utf8"), "base");
+    // Outside Git the reason comes back as the error.
+    await assert.rejects(
+      lifecycle.createForTask({ project: plain, name: "Task C", parentChatId: "chat-1" }),
+      /Initialize Git/,
+    );
+  } finally {
+    await lifecycle.close();
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
