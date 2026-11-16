@@ -116,6 +116,74 @@ agent({ name: "kairo-fixture-agent" })
       await say(allowed ? "Done." : "Understood, I did not write it.");
       return { stopReason: "end_turn" };
     }
+    if (text.startsWith("bg ")) {
+      // "bg <output file>": starts a command in the background; the call completes at once.
+      const file = text.slice(3).trim();
+      const update = (fields: Record<string, unknown>) =>
+        client.notify(methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: { sessionUpdate: "tool_call_update", toolCallId: "t-bg", ...fields } as never,
+        });
+      await client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "t-bg",
+          title: "Terminal",
+          kind: "execute",
+          status: "pending",
+        },
+      });
+      await update({
+        title: "pnpm test",
+        rawInput: { command: "pnpm test", run_in_background: true },
+      });
+      await update({
+        status: "completed",
+        rawOutput: `Command running in background with ID: bg1. Output is being written to: ${file}`,
+      });
+      await say("started");
+      return { stopReason: "end_turn" };
+    }
+    if (text.startsWith("wake")) {
+      // Answers, then speaks up on its own a moment later, as an agent does when a job finishes.
+      await say("ok");
+      setTimeout(() => {
+        void client.notify(methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "The background job finished." },
+          },
+        });
+      }, 150);
+      return { stopReason: "end_turn" };
+    }
+    if (text.startsWith("build")) {
+      // A long shell command that prints nothing: tool_call, a title and input, then a late finish.
+      const update = (fields: Record<string, unknown>) =>
+        client.notify(methods.client.session.update, {
+          sessionId: params.sessionId,
+          update: { sessionUpdate: "tool_call_update", toolCallId: "t-build", ...fields } as never,
+        });
+      await client.notify(methods.client.session.update, {
+        sessionId: params.sessionId,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "t-build",
+          title: "Terminal",
+          kind: "execute",
+          status: "pending",
+        },
+      });
+      await update({ title: "pnpm build", rawInput: { command: "pnpm build" } });
+      for (let tick = 0; tick < 50 && !cancelled.has(params.sessionId); tick++)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      if (cancelled.delete(params.sessionId)) return { stopReason: "cancelled" };
+      await update({ status: "completed" });
+      await say("Built.");
+      return { stopReason: "end_turn" };
+    }
     if (text.startsWith("slow")) {
       // About a second of work that Stop interrupts, for tests of waiting and cancelling.
       for (let tick = 0; tick < 50 && !cancelled.has(params.sessionId); tick++)

@@ -37,6 +37,24 @@ export type AcpHandlers = {
   config?(options: ChatConfigOption[]): void;
   /** The agent's slash commands, sent when the session starts and whenever they change. */
   commands?(commands: ChatCommand[]): void;
+  /** A tool call started or changed: its title and command fill in over several updates. */
+  tool?(call: AcpToolUpdate): void;
+  /** The agent started talking on its own, with no message of ours to answer (for example to report that a background job finished). */
+  woke?(): void;
+};
+
+/** What one `tool_call` or `tool_call_update` says about a tool call; absent fields are unchanged. */
+export type AcpToolUpdate = {
+  id: string;
+  title?: string;
+  kind?: string;
+  status?: string;
+  /** For a shell command, the command line. */
+  command?: string;
+  /** The command was started to run in the background, so finishing the call does not end it. */
+  background?: boolean;
+  /** The call's result text, once there is one. */
+  output?: string;
 };
 
 const AUTH_REQUIRED = -32000;
@@ -71,9 +89,39 @@ export function chatConfig(options: SessionConfigOption[] | null | undefined): C
   });
 }
 
+function toolUpdate(update: {
+  toolCallId: string;
+  title?: string | null;
+  kind?: string | null;
+  status?: string | null;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  content?: { type: string; content?: { type?: string; text?: string } }[] | null;
+}): AcpToolUpdate {
+  const input = update.rawInput as
+    { command?: unknown; run_in_background?: unknown } | null | undefined;
+  const text =
+    typeof update.rawOutput === "string"
+      ? update.rawOutput
+      : update.content?.find((block) => block.type === "content" && block.content?.type === "text")
+          ?.content?.text;
+  return {
+    id: update.toolCallId,
+    title: update.title ?? undefined,
+    kind: update.kind ?? undefined,
+    status: update.status ?? undefined,
+    command: typeof input?.command === "string" ? input.command : undefined,
+    background: input?.run_in_background === true ? true : undefined,
+    output: text,
+  };
+}
+
 /** Where a conversation stands while updates arrive; shared with the notification handler. */
 type Live = {
   sessionId?: string;
+  /** A message of ours is being answered; text arriving outside one is the agent speaking up. */
+  prompting?: boolean;
+  wake?: ReturnType<typeof setTimeout>;
   /** `session/load` replays the old conversation as updates, which Kairo already has. */
   replaying: boolean;
   buffer: string;
@@ -193,6 +241,12 @@ export class AcpSession {
           break;
         case "agent_message_chunk":
           if (!live.replaying && update.content.type === "text") {
+            if (!live.prompting) {
+              // Nothing is waiting for this text, so no reply will flush it: do it once it stops.
+              if (!live.buffer) handlers.woke?.();
+              clearTimeout(live.wake);
+              live.wake = setTimeout(flush, 700);
+            }
             live.buffer += update.content.text;
             handlers.delta(update.content.text);
           }
@@ -201,7 +255,11 @@ export class AcpSession {
           if (!live.replaying) {
             flush();
             handlers.item("tool_call", update.title);
+            handlers.tool?.(toolUpdate(update));
           }
+          break;
+        case "tool_call_update":
+          if (!live.replaying) handlers.tool?.(toolUpdate(update));
           break;
       }
     });
@@ -300,13 +358,19 @@ export class AcpSession {
 
   /** Sends one user message and resolves with why the agent stopped, once its reply is complete. */
   async prompt(text: string): Promise<string> {
+    // Anything the agent said on its own is flushed first, so it cannot run into this reply.
+    clearTimeout(this.live.wake);
+    if (this.live.buffer) this.handlers.item("agent", this.live.buffer);
     this.live.buffer = "";
+    this.live.prompting = true;
     const response = await this.guard(
       this.connection.agent.request(methods.agent.session.prompt, {
         sessionId: this.live.sessionId,
         prompt: [{ type: "text", text }],
       }),
-    );
+    ).finally(() => {
+      this.live.prompting = false;
+    });
     // The reply's last update arrives before this response, so the text is complete here.
     if (this.live.buffer) this.handlers.item("agent", this.live.buffer);
     this.live.buffer = "";
@@ -329,6 +393,7 @@ export class AcpSession {
   }
 
   close(): void {
+    clearTimeout(this.live.wake);
     for (const id of [...this.pending.keys()]) this.answer(id);
     this.connection.close();
     this.child.kill();

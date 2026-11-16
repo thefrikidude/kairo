@@ -8,6 +8,7 @@ import type {
   ChatThread,
 } from "../../domain/chat.js";
 import { randomUUID } from "node:crypto";
+import { open } from "node:fs/promises";
 import { AcpSession, type AcpCommand, type AcpHandlers, type AcpMcpServer } from "./acp-session.js";
 
 import { localCommands as profileCommands, type LocalCommand } from "./acp-profiles.js";
@@ -39,6 +40,16 @@ type Entry = {
   activityAt?: number;
   /** The tool the agent is running now, for the status list. */
   action?: string;
+  /** Tool calls that have started and not finished; an agent with one running is never stalled. */
+  tools?: Map<
+    string,
+    { title?: string; command?: string; kind?: string; background?: boolean; startedAt: number }
+  >;
+  /**
+   * Commands the agent started in the background, which keep running after the turn ends. They
+   * are over when their output file says so; where there is none, when the agent speaks up again.
+   */
+  background?: Map<string, { command?: string; title?: string; startedAt: number; file?: string }>;
   /** Why the last message ended badly, until the next message is sent. */
   failure?: { text: string; at: number };
   /** A question the agent asked the user, waiting for the answer. */
@@ -63,6 +74,8 @@ export class AcpChats {
       start?: typeof AcpSession.start;
       /** Tool servers each agent session gets; `close` is called when that session ends. */
       tools?: { open(chatId: string): Promise<AcpMcpServer[]>; close(chatId: string): void };
+      /** How often to look for background commands that have finished. */
+      backgroundPollMs?: number;
       /** How long a working agent may stay silent before it counts as stalled. */
       stallMs?: number;
       /** A message to the agent has ended, however it ended. */
@@ -135,6 +148,18 @@ export class AcpChats {
         question: { text: entry.live.question.text, options: entry.live.question.options },
       };
     if (entry.live.busy) {
+      // A tool call in flight is work, however long it runs and however quiet it is.
+      const running = [...(entry.tools?.values() ?? [])].at(-1);
+      if (running)
+        return {
+          state: "working",
+          detail: running.command
+            ? `Running ${running.command}`
+            : running.kind === "execute"
+              ? "Running a command"
+              : (running.title ?? "Running a tool"),
+          since: running.startedAt,
+        };
       const state: AgentState =
         now - since > (this.deps.stallMs ?? 10 * 60_000) ? "stalled" : "working";
       return {
@@ -143,6 +168,15 @@ export class AcpChats {
         since,
       };
     }
+    // The turn is over but a command the agent started in the background is still going.
+    const tasks = [...(entry.background?.values() ?? [])];
+    const latest = tasks.at(-1);
+    if (latest)
+      return {
+        state: "working",
+        detail: `Running in the background: ${latest.command ?? latest.title ?? "a task"}${tasks.length > 1 ? ` (+${tasks.length - 1} more)` : ""}`,
+        since: latest.startedAt,
+      };
     if (entry.failure)
       return { state: "failed", detail: entry.failure.text, since: entry.failure.at };
     return undefined;
@@ -202,6 +236,7 @@ export class AcpChats {
     entry.stopped = false;
     entry.failure = undefined;
     entry.action = undefined;
+    entry.tools = undefined;
     entry.activityAt = Date.now();
     this.deps.append(chatId, [{ kind: "user", text }], agentId);
     this.changed(chatId, true);
@@ -370,6 +405,8 @@ export class AcpChats {
   }
 
   private reset(entry: Entry, chatId?: string): void {
+    // Its agent process is going away, and its background commands with it.
+    entry.background = undefined;
     entry.question?.reject(new Error("The chat was closed."));
     if (chatId) this.deps.tools?.close(chatId);
     entry.session?.close();
@@ -437,6 +474,40 @@ export class AcpChats {
         this.deps.append(chatId, [{ kind, text: body, agentId }]);
         this.changed(chatId, true);
       },
+      tool: (call) => {
+        entry.activityAt = Date.now();
+        const tools = (entry.tools ??= new Map());
+        const before = tools.get(call.id);
+        if (call.status === "completed" || call.status === "failed") {
+          tools.delete(call.id);
+          // A command started in the background is "completed" at once, but keeps running.
+          if (call.status === "completed" && (call.background ?? before?.background)) {
+            (entry.background ??= new Map()).set(call.id, {
+              command: call.command ?? before?.command,
+              title: call.title ?? before?.title,
+              startedAt: before?.startedAt ?? Date.now(),
+              file: /written to:\s+(\S+)/.exec(call.output ?? "")?.[1],
+            });
+            this.watchBackground();
+            this.changed(chatId, true);
+          }
+          return;
+        }
+        tools.set(call.id, {
+          title: call.title ?? before?.title,
+          command: call.command ?? before?.command,
+          kind: call.kind ?? before?.kind,
+          background: call.background ?? before?.background,
+          startedAt: before?.startedAt ?? Date.now(),
+        });
+      },
+      woke: () => {
+        // The agent spoke up with nothing asked of it: a background command it was waiting on
+        // has finished. Only those without an output file to check are ended this way.
+        for (const [id, task] of entry.background ?? [])
+          if (!task.file) entry.background?.delete(id);
+        this.changed(chatId, true);
+      },
       permission: (request) => {
         entry.activityAt = Date.now();
         entry.live = { ...entry.live, permission: request };
@@ -454,7 +525,44 @@ export class AcpChats {
     };
   }
 
+  private pollTimer?: ReturnType<typeof setInterval>;
+  private polling = false;
+
+  /** Starts looking for finished background commands, for as long as there are any. */
+  private watchBackground(): void {
+    this.pollTimer ??= setInterval(
+      () => void this.pollBackground(),
+      this.deps.backgroundPollMs ?? 2000,
+    );
+  }
+
+  private async pollBackground(): Promise<void> {
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      const longest = 6 * 3_600_000;
+      let any = false;
+      for (const [chatId, entry] of this.entries) {
+        for (const [id, task] of [...(entry.background ?? [])]) {
+          const code = task.file ? await exitCode(task.file) : undefined;
+          if (code !== undefined || Date.now() - task.startedAt > longest) {
+            entry.background?.delete(id);
+            this.changed(chatId, true);
+          } else any = true;
+        }
+      }
+      if (!any || this.closed) {
+        clearInterval(this.pollTimer);
+        this.pollTimer = undefined;
+      }
+    } finally {
+      this.polling = false;
+    }
+  }
+
   close(): void {
+    clearInterval(this.pollTimer);
+    this.pollTimer = undefined;
     this.closed = true;
     for (const timer of this.timers.values()) clearTimeout(timer);
     for (const id of [...this.entries.keys()]) this.closeChat(id);
@@ -508,6 +616,7 @@ export class AcpChats {
     } finally {
       entry.live = { busy: false, text: "" };
       entry.action = undefined;
+      entry.tools = undefined;
       if (!this.closed) {
         this.changed(chatId, true);
         this.deps.finished?.(chatId, outcome);
@@ -532,5 +641,27 @@ export class AcpChats {
         if (!this.closed) this.deps.changed(chatId);
       }, 50),
     );
+  }
+}
+
+/**
+ * The exit code at the end of a background command's output file, once it has finished: Claude
+ * appends a line such as "[exited with code 0]". Nothing yet (or no file) means still running.
+ */
+async function exitCode(file: string): Promise<number | undefined> {
+  try {
+    const handle = await open(file, "r");
+    try {
+      const { size } = await handle.stat();
+      const length = Math.min(size, 256);
+      const buffer = Buffer.alloc(length);
+      await handle.read(buffer, 0, length, size - length);
+      const match = /\[exited with code (-?\d+)\]\s*$/.exec(buffer.toString("utf8"));
+      return match ? Number(match[1]) : undefined;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
   }
 }

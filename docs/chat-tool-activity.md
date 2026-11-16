@@ -17,6 +17,27 @@ shows what is happening, clearly and once:
 Today every tool call is a separate line showing only the adapter's first, generic title
 ("Terminal", "Read File", "Task"), and nothing says whether the call finished.
 
+## Reference design (Claude desktop, supplied 16 November 2026)
+
+How the same prompt ("send hi after 5 seconds") looks in Claude's own app, which Kairo should match:
+
+- **Running:** one quiet line with a spinner, a short description and a live timer, then a chevron:
+  "Waiting 5 seconds then printing hi 6s ›". The agent's reply comes after it.
+- **Done:** the same line in the past tense, collapsed: "Waited 5 seconds then printed hi ›".
+- **Expanded (click the line):** a card titled with the tool ("Bash"), the command on a `$` line in
+  monospace with syntax colours, and the output under it ("hi").
+- Several calls in a row share one such line; the expanded view lists them one after another.
+
+What the adapter gives Kairo for this (from the captures): the tool name, the command, the output
+and `rawInput.description` (an imperative phrase such as "Print hello"), plus start and finish, so
+the timer and the expanded card are fully possible. The nicer present and past phrasing in Claude's
+own app comes from a summary message the adapter receives but does not forward over ACP, so Kairo
+cannot copy it. Use the description as given, with "Running" and "Ran" in front, or fall back to the
+command.
+
+Open question: Claude's app expands the call in place; the plan below also has a side panel. Decide
+whether the side panel is still wanted or in-place expansion is enough.
+
 ## What the adapter sends (captured)
 
 For each tool call the stream is one `tool_call` followed by several `tool_call_update`s, all with
@@ -41,6 +62,20 @@ used here, and prints some `Unexpected case` lines to stderr that can be ignored
 
 Kairo currently reads only the first `tool_call` and drops every `tool_call_update`, which is why
 nothing shows a result, a status or a real command.
+
+## Built so far
+
+The in-flight part of step 1 was built early, for the agent status popover: `AcpSession` passes
+every `tool_call` and `tool_call_update` to `AcpChats`, which tracks calls that have started and
+not finished. An agent with a call running is always **working** (never stalled), and its status
+reads "Running `<command>`", aged from when that call started. Commands the agent
+starts in the background (`run_in_background`) are tracked too: the call completes at once, so
+Kairo remembers the command and watches its output file, which Claude ends with a line such as
+`[exited with code 0]`; until then the agent reads "Running in the background: `<command>`" even
+though its turn is over. What an agent says on its own after a turn (for example reporting that
+the job finished) is now saved to the chat instead of being dropped. Nothing else from this plan is
+built: updates are still not merged into stored records, and the chat still shows one line per
+call.
 
 ## Design
 

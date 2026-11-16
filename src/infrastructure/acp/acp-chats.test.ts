@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { AcpChats } from "./acp-chats.js";
@@ -529,6 +531,92 @@ test("a question the agent asks shows as needing the user", async () => {
     chats.answerQuestion("c1", "red");
     assert.equal(await answer, "red");
     assert.equal(chats.status("c1"), undefined);
+  } finally {
+    chats.close();
+  }
+});
+
+test("an agent running a long silent command is working, not stalled, and says what it runs", async () => {
+  const { chats, settled } = harness({ config: {} }, { stallMs: 100 });
+  const wait = async (ready: () => boolean) => {
+    for (let tries = 0; tries < 300 && !ready(); tries++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "build the project");
+    await wait(() => chats.status("c1")?.detail === "Running pnpm build");
+    const running = chats.status("c1");
+    assert.equal(running?.state, "working");
+    assert.equal(running?.detail, "Running pnpm build");
+    // Much longer than the stall limit with nothing in flight would be a stall; with a command
+    // running it is not.
+    assert.equal(chats.status("c1", Date.now() + 60_000)?.state, "working");
+    // The row's age is how long the command has run.
+    assert.ok(running!.since <= Date.now());
+    await settled();
+    assert.equal(chats.status("c1"), undefined, "finished: idle again, nothing left in flight");
+  } finally {
+    chats.close();
+  }
+});
+
+test("a command left running in the background keeps the agent working until it finishes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kairo-background-"));
+  const file = join(dir, "task.output");
+  await writeFile(file, "building…\n");
+  const { chats, settled } = harness({ config: {} }, { backgroundPollMs: 30 });
+  const wait = async (ready: () => boolean) => {
+    for (let tries = 0; tries < 300 && !ready(); tries++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+  };
+  try {
+    await chats.send("c1", tmpdir(), "fixture", `bg ${file}`);
+    await settled();
+    // The turn is over, but the command is not.
+    const status = chats.status("c1");
+    assert.equal(status?.state, "working");
+    assert.equal(status?.detail, "Running in the background: pnpm test");
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    assert.equal(chats.status("c1")?.state, "working", "still running after several looks");
+    // The command's output file gets an exit line when it finishes.
+    await writeFile(file, "building…\nall passed\n\n[exited with code 0]\n");
+    await wait(() => chats.status("c1") === undefined);
+    assert.equal(chats.status("c1"), undefined);
+  } finally {
+    chats.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("background commands end with their agent's process", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kairo-background-"));
+  const file = join(dir, "task.output");
+  await writeFile(file, "running\n");
+  const { chats, settled } = harness({ config: {} });
+  try {
+    await chats.send("c1", tmpdir(), "fixture", `bg ${file}`);
+    await settled();
+    assert.equal(chats.status("c1")?.state, "working");
+    chats.closeChat("c1");
+    assert.equal(chats.status("c1"), undefined);
+  } finally {
+    chats.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("what the agent says on its own after a turn is saved, not lost", async () => {
+  const { chats, saved, settled } = harness();
+  try {
+    await chats.send("c1", tmpdir(), "fixture", "wake me");
+    await settled();
+    for (let tries = 0; tries < 300 && saved.length < 3; tries++)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(saved, [
+      { kind: "user", text: "wake me" },
+      { kind: "agent", text: "ok" },
+      { kind: "agent", text: "The background job finished." },
+    ]);
   } finally {
     chats.close();
   }
