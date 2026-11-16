@@ -689,3 +689,31 @@ test("a background command's record says it was started in the background and wh
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("a chat's agent starts with its last model, and picking one remembers it", async () => {
+  const picks: string[] = [];
+  let started = false;
+  const { chats, settled } = harness(
+    { config: {} },
+    {
+      cachedConfig: () => offered,
+      saveConfigOptions: () => (started = true),
+      agentChoices: () => ({ model: "smart", mode: "plan" }),
+      saveAgentChoice: (agentId, id, value) => picks.push(`${agentId} ${id}=${value}`),
+    },
+  );
+  try {
+    chats.prepare("c1", tmpdir(), "fixture");
+    const shown = () => chats.config("c1")?.find((option) => option.id === "model")?.current;
+    assert.equal(shown(), "smart", "the last pick shows before the agent is up");
+    while (!started) await new Promise((resolve) => setTimeout(resolve, 10));
+    await chats.setConfig("c1", "model", "fast");
+    assert.equal(shown(), "fast", "a pick shows at once");
+    await chats.setConfig("c1", "mode", "default");
+    assert.deepEqual(picks, ["fixture model=fast"], "only model and effort are remembered");
+    await chats.send("c1", tmpdir(), "fixture", "which model");
+    await settled();
+  } finally {
+    chats.close();
+  }
+});

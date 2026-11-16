@@ -42,6 +42,10 @@ type Entry = {
   /** Settings the user picked, applied again if the agent process has to restart. */
   chosen: Record<string, string>;
   config?: ChatConfigOption[];
+  /** Changes shown already but still on their way to the agent, by setting id. */
+  pending?: Record<string, string>;
+  /** The changes to the agent's settings are sent one after another; this is the last of them. */
+  applying?: Promise<void>;
   commands?: ChatCommand[];
   /** Set when the saved conversation could not be resumed; reported when a message is sent. */
   lostContext?: string;
@@ -262,16 +266,23 @@ export class AcpChats {
     void this.run(chatId, entry, command, directory, agentId, text);
   }
 
-  /** The agent's settings (model and so on), once its process is running. */
+  /**
+   * The agent's settings (model and so on). Before its process has started these are from its last
+   * start; changes still on their way to the agent are shown as if already made.
+   */
   config(chatId: string): ChatConfigOption[] | undefined {
     const entry = this.entries.get(chatId);
     const live = entry?.session?.config ?? entry?.config;
-    if (live || !entry?.agentId) return live;
-    // Not started yet: the settings from the agent's last start, with this chat's own choices.
-    return this.deps.cachedConfig?.(entry.agentId)?.map((option) => {
-      const chosen = entry.chosen[option.id];
-      return chosen && option.values.some((item) => item.value === chosen)
-        ? { ...option, current: chosen }
+    const cached = !live && entry?.agentId ? this.deps.cachedConfig?.(entry.agentId) : undefined;
+    const base = live ?? cached;
+    if (!base || !entry) return base;
+    // Picks are shown at once: this chat's own for an agent not started yet, and those not yet
+    // applied for one that is running.
+    const shown = live ? entry.pending : entry.chosen;
+    return base.map((option) => {
+      const picked = shown?.[option.id];
+      return picked && option.values.some((item) => item.value === picked)
+        ? { ...option, current: picked }
         : option;
     });
   }
@@ -363,23 +374,39 @@ export class AcpChats {
     );
   }
 
+  /**
+   * Changes one of the agent's settings. The change shows at once; telling the agent happens
+   * behind it, in order, and before the next message is sent.
+   */
   async setConfig(chatId: string, configId: string, value: string): Promise<void> {
     const entry = this.entries.get(chatId);
     if (!entry) throw new Error("The agent is not running yet.");
     if (entry.live.busy) throw new Error("Wait for the agent to finish replying first.");
-    if (!entry.session) {
-      // Picked while the agent is still starting: remember it, and it is applied once it is up.
-      const known = this.config(chatId)?.find((option) => option.id === configId);
-      if (!known?.values.some((item) => item.value === value))
-        throw new Error("The agent is not running yet.");
-      entry.chosen[configId] = value;
-      this.deps.saveConfig?.(chatId, entry.chosen);
-      this.changed(chatId, true);
-      return;
-    }
-    entry.config = await entry.session.setConfig(configId, value);
+    const known = this.config(chatId)?.find((option) => option.id === configId);
+    if (!known?.values.some((item) => item.value === value))
+      throw new Error("The agent is not running yet.");
     entry.chosen[configId] = value;
     this.deps.saveConfig?.(chatId, entry.chosen);
+    // Model and effort carry over to new chats with this agent; permissions are chosen each time.
+    if (entry.agentId && (known.category === "model" || known.category === "thought_level"))
+      this.deps.saveAgentChoice?.(entry.agentId, configId, value);
+    const session = entry.session;
+    if (session) {
+      entry.pending = { ...entry.pending, [configId]: value };
+      entry.applying = (entry.applying ?? Promise.resolve())
+        .then(async () => {
+          entry.config = await session.setConfig(configId, value);
+        })
+        .catch(() => {
+          // The agent refused: show what it really has.
+          delete entry.chosen[configId];
+          this.deps.saveConfig?.(chatId, entry.chosen);
+        })
+        .finally(() => {
+          if (entry.pending?.[configId] === value) delete entry.pending[configId];
+          this.changed(chatId, true);
+        });
+    }
     this.changed(chatId, true);
   }
 
@@ -664,6 +691,8 @@ export class AcpChats {
     let outcome: TurnOutcome = { status: "completed" };
     try {
       const session = await this.ensure(chatId, entry, command, directory, agentId);
+      // Settings picked a moment ago must reach the agent before this message does.
+      await entry.applying;
       entry.live = { ...entry.live, starting: false };
       this.changed(chatId, true);
       if (entry.lostContext !== undefined) {
