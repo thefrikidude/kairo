@@ -1,6 +1,12 @@
 import React from "react";
-import { FolderOpen, GitCompareArrows, Plus, SquareTerminal } from "lucide-react";
+import { Ellipsis, FolderOpen, GitCompareArrows, Layers, Plus, SquareTerminal } from "lucide-react";
 import { Button } from "./components/ui/button.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./components/ui/dropdown-menu.js";
 import { cn } from "./lib/utils.js";
 
 type Tab = "files" | "changes" | "terminal";
@@ -16,6 +22,9 @@ export function TopbarActions({
   onAgent,
   onPanel,
   leading,
+  onBackground,
+  backgroundOpen,
+  backgroundRunning,
 }: {
   canOpenTab: boolean;
   canOpenTerminal: boolean;
@@ -29,6 +38,11 @@ export function TopbarActions({
   onPanel(tab: Tab): void;
   /** Shown before the icons, for example the agent status pill. */
   leading?: React.ReactNode;
+  /** Opens the panel for commands the agent left running in the background. */
+  onBackground(): void;
+  backgroundOpen: boolean;
+  /** The agent has a command running in the background right now. */
+  backgroundRunning: boolean;
 }): React.JSX.Element {
   const icon = "size-8 rounded-md text-muted-foreground hover:text-foreground";
   return (
@@ -92,6 +106,34 @@ export function TopbarActions({
           </span>
         )}
       </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn("relative", icon, backgroundOpen && "bg-accent text-foreground")}
+            aria-label="More"
+            title="More"
+          >
+            <Ellipsis />
+            {backgroundRunning && (
+              <span
+                className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-positive"
+                aria-hidden="true"
+              />
+            )}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-[210px]">
+          <DropdownMenuItem className="gap-2.5" onSelect={onBackground}>
+            <Layers className="size-4 text-muted-foreground" />
+            <span className="flex-1">Background tasks</span>
+            {backgroundRunning && (
+              <span className="size-1.5 rounded-full bg-positive" aria-label="Running" />
+            )}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

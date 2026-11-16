@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Folder, FolderOpen } from "lucide-react";
 import { Button } from "./components/ui/button.js";
 import {
@@ -26,6 +26,8 @@ import type {
   ChatThread,
 } from "../../shared/api.js";
 import type { StartOptions } from "./new-session.js";
+import { ActivityRow } from "./chat-activity.js";
+import { toRows } from "./chat-activity-model.js";
 
 const taskLabel: Record<ChatTask["status"], string> = {
   queued: "Queued",
@@ -39,7 +41,12 @@ const taskLabel: Record<ChatTask["status"], string> = {
 
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
-type Message = { id: string; role: ChatEvent["kind"]; text: string };
+type Message = {
+  id: string;
+  role: ChatEvent["kind"];
+  text: string;
+  tool?: ChatEvent["tool"];
+};
 type Thread = {
   agentId?: string;
   messages: Message[];
@@ -55,7 +62,12 @@ const toThread = (value: ChatThread): Thread => ({
   config: value.config,
   commands: value.commands,
   tasks: value.tasks,
-  messages: value.events.map((event) => ({ id: event.id, role: event.kind, text: event.text })),
+  messages: value.events.map((event) => ({
+    id: event.id,
+    role: event.kind,
+    text: event.text,
+    tool: event.tool,
+  })),
 });
 
 /** What Kairo says when a message cannot reach an agent yet. */
@@ -92,6 +104,7 @@ export function HomeScreen({
   agents = [],
   recents = [],
   onOpenRecent,
+  onShowBackground,
   onOpenProject,
   onNewChat,
   projects = [],
@@ -106,6 +119,8 @@ export function HomeScreen({
   /** Sessions to pick up again, shown under the empty chat's composer. */
   recents?: Recent[];
   onOpenRecent?(id: string): void;
+  /** Opens the panel that follows commands the agent left running in the background. */
+  onShowBackground?(): void;
   onOpenProject?(): void;
   onNewChat?(): void;
   /** Projects offered in the folder menu. */
@@ -119,6 +134,7 @@ export function HomeScreen({
   const [sendError, setSendError] = useState("");
   const known = [...picked.filter((path) => !projects.includes(path)), ...projects];
   const [thread, setThread] = useState<Thread>({ messages: [] });
+  const rows = useMemo(() => toRows(thread.messages), [thread.messages]);
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
 
@@ -386,24 +402,26 @@ export function HomeScreen({
             conversation inside it stays in a centred column. */}
         <div className="min-h-0 flex-1 overflow-auto" role="log" aria-label="Conversation">
           <div className="mx-auto flex w-full max-w-[740px] flex-col gap-4 px-6 pt-8 pb-3">
-            {thread.messages.map((message) => (
-              <p
-                key={message.id}
-                className={cn(
-                  "m-0 break-words whitespace-pre-wrap text-[15px] leading-7",
-                  message.role === "user" && "max-w-[80%] self-end rounded-2xl bg-card px-4 py-2.5",
-                  message.role === "notice" && "text-sm text-muted-foreground",
-                  (message.role === "tool_call" || message.role === "permission") &&
-                    "text-sm text-muted-foreground",
-                  message.role === "tool_call" &&
-                    "self-start rounded-lg border border-border px-3 py-1 font-mono text-[13px]",
-                  message.role === "switch" &&
-                    "self-center rounded-full border border-border px-3 py-0.5 text-xs text-muted-foreground",
-                )}
-              >
-                {message.text}
-              </p>
-            ))}
+            {rows.map((row) =>
+              row.kind === "message" ? (
+                <p
+                  key={row.message.id}
+                  className={cn(
+                    "m-0 break-words whitespace-pre-wrap text-[15px] leading-7",
+                    row.message.role === "user" &&
+                      "max-w-[80%] self-end rounded-2xl bg-card px-4 py-2.5",
+                    (row.message.role === "notice" || row.message.role === "permission") &&
+                      "text-sm text-muted-foreground",
+                    row.message.role === "switch" &&
+                      "self-center rounded-full border border-border px-3 py-0.5 text-xs text-muted-foreground",
+                  )}
+                >
+                  {row.message.text}
+                </p>
+              ) : (
+                <ActivityRow key={row.id} row={row} onShowBackground={onShowBackground} />
+              ),
+            )}
             {thread.tasks && thread.tasks.length > 0 && (
               <div className="flex flex-col gap-2" role="list" aria-label="Tasks">
                 {thread.tasks.map((task) => (

@@ -50,6 +50,7 @@ import { ContextMenu, type ContextAction, type ContextMenuState } from "./contex
 const AgentTerminals = lazy(() => import("./agent-terminals.js"));
 const FileBrowser = lazy(() => import("./file-browser.js"));
 const ReviewPanel = lazy(() => import("./review-panel.js"));
+const BackgroundPanel = lazy(() => import("./background-panel.js"));
 import type { ThemeChoice } from "./settings-screen.js";
 const name = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -80,7 +81,9 @@ export function DesktopApp(): React.JSX.Element {
     storedNumber("kairo-context-width", 420, 180, 1000),
   );
   const [contextOpen, setContextOpen] = useState(false);
-  const [contextTab, setContextTab] = useState<"files" | "changes" | "terminal">("changes");
+  const [contextTab, setContextTab] = useState<"files" | "changes" | "terminal" | "background">(
+    "changes",
+  );
   // Which shell each workspace's Terminal tab shows.
   const [panelChoice, setPanelChoice] = useState<Record<string, string>>({});
   const [creatingShell, setCreatingShell] = useState(false);
@@ -136,10 +139,20 @@ export function DesktopApp(): React.JSX.Element {
     : undefined;
   const activeTerminalId = currentTerminal?.id;
   const projectTabs = state?.terminals.filter((t) => t.workspaceId === workspace?.id) ?? [];
+  const showBackground = () => {
+    setContextTab("background");
+    setContextOpen(true);
+  };
   // What every agent is doing, for the status pill and popover in the top bar.
   const agentStatus = useAgentStatus(
     state?.workspaces ?? noWorkspaces,
     state?.terminals ?? noTerminals,
+  );
+  const backgroundRunning = agentStatus.some(
+    (item) =>
+      item.source === "chat" &&
+      item.id === workspace?.id &&
+      !!item.detail?.startsWith("Running in the background"),
   );
   // Plain shells live in the right panel's Terminal tab, so the top bar only has tabs for agents.
   const agentTabs = projectTabs.filter((t) => t.sessionId);
@@ -1024,6 +1037,7 @@ export function DesktopApp(): React.JSX.Element {
                   agents={installedAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
                   recents={recentsFor(owner.id)}
                   onOpenRecent={(id) => void chooseWorkspace(id)}
+                  onShowBackground={showBackground}
                   onOpenProject={() => void action(() => window.kairo.openWorkspace())}
                   onNewChat={newChat}
                   projects={groups.map((group) => group.path)}
@@ -1102,7 +1116,10 @@ export function DesktopApp(): React.JSX.Element {
             }
             canOpenTab={!pending && !!workspace && !workspace.archivedAt && !workspace.unavailable}
             canOpenPanel={!!accessId && !workspace?.removedAt}
-            panelTab={contextOpen ? contextTab : undefined}
+            panelTab={contextOpen && contextTab !== "background" ? contextTab : undefined}
+            onBackground={showBackground}
+            backgroundOpen={contextOpen && contextTab === "background"}
+            backgroundRunning={backgroundRunning}
             changeCount={overview?.changes.length ?? 0}
             terminalCount={panelShells.length}
             onAgent={() => beginSession()}
@@ -1167,6 +1184,7 @@ export function DesktopApp(): React.JSX.Element {
                 agents={installedAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
                 recents={recentsFor(workspace.id)}
                 onOpenRecent={(id) => void chooseWorkspace(id)}
+                onShowBackground={showBackground}
                 onOpenProject={() => void action(() => window.kairo.openWorkspace())}
                 onNewChat={newChat}
                 projects={groups.map((group) => group.path)}
@@ -1480,7 +1498,13 @@ export function DesktopApp(): React.JSX.Element {
             />
           )}
           <Suspense fallback={<p className="empty-small">Loading workspace…</p>}>
-            {contextTab === "terminal" ? null : contextTab === "files" ? (
+            {contextTab === "terminal" ? null : contextTab === "background" ? (
+              <BackgroundPanel
+                key={workspace.id}
+                workspaceId={workspace.id}
+                onClose={() => setContextOpen(false)}
+              />
+            ) : contextTab === "files" ? (
               <FileBrowser
                 key={workspace.id}
                 sessionId={accessId}
