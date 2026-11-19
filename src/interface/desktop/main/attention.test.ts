@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentStatus } from "../../../domain/chat.js";
-import { announce, attention, badgeText, notice, tooltip } from "./attention.js";
+import { announce, attention, badgeText, notice, subscriptText, tooltip } from "./attention.js";
 
 const item = (id: string, state: AgentStatus["state"], since = 1, extra = {}): AgentStatus => ({
   id,
@@ -26,6 +26,12 @@ test("only chats that need the user or failed count, longest waiting first", () 
   assert.equal(badgeText(summary), "2");
   assert.equal(tooltip(summary), "Kairo: 1 need you, 1 failed");
   assert.equal(badgeText(attention([item("a", "idle")])), "");
+  assert.equal(subscriptText(summary), "₂");
+  assert.equal(subscriptText(attention([])), "");
+  const many = attention(
+    Array.from({ length: 12 }, (_, index) => item(String(index), "needs_you")),
+  );
+  assert.equal(subscriptText(many), "₉₊");
   assert.equal(tooltip(attention([])), "Kairo is running");
 });
 

@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { readSavedZoom, writeSavedZoom, ZOOM_MAX, ZOOM_MIN } from "./zoom-state.js";
 import { pathToFileURL } from "node:url";
 import { backendReadiness } from "./backend-readiness.js";
-import { announce, attention, badgeText, notice, tooltip } from "./attention.js";
+import { announce, attention, badgeText, notice, subscriptText, tooltip } from "./attention.js";
 import type { AgentStatus } from "../../../domain/chat.js";
 import { terminalAgentCatalog } from "../../../infrastructure/agents/terminal-agent-catalog.js";
 
@@ -375,7 +375,7 @@ async function refreshAttention(): Promise<void> {
   attentionNow = attention(statuses);
   const badge = badgeText(attentionNow);
   app.dock?.setBadge(badge);
-  tray?.setTitle(badge ? ` ${badge}` : "");
+  tray?.setTitle(subscriptText(attentionNow));
   tray?.setToolTip(tooltip(attentionNow));
   tray?.setContextMenu(trayMenu());
   const { fresh, seen } = announce(attentionSeen, attentionNow);

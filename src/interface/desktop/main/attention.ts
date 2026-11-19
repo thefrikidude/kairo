@@ -24,6 +24,15 @@ export function attention(statuses: AgentStatus[]): Attention {
 export const badgeText = (summary: Attention): string =>
   summary.items.length ? String(summary.items.length) : "";
 
+const subscripts = "₀₁₂₃₄₅₆₇₈₉";
+
+/** The count as small lowered digits, which sit against the menu bar icon like a subscript. */
+export function subscriptText(summary: Attention): string {
+  const count = summary.items.length;
+  if (!count) return "";
+  return count > 9 ? `${subscripts[9]}₊` : subscripts[count]!;
+}
+
 export function tooltip(summary: Attention): string {
   if (!summary.items.length) return "Kairo is running";
   const parts = [
