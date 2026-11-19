@@ -14,6 +14,7 @@ export default defineConfig({
         input: {
           index: resolve(desktopRoot, "main/index.ts"),
           backend: resolve(desktopRoot, "backend/protocol.ts"),
+          daemon: resolve(desktopRoot, "backend/daemon/daemon.ts"),
         },
         output: { entryFileNames: "[name].js" },
       },
