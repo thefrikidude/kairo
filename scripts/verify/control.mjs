@@ -152,6 +152,20 @@ async function launch() {
   const token = randomBytes(16).toString("hex");
   const infoFile = join(runDir, "host.json");
   const log = openSync(join(runDir, "host.log"), "a");
+  // What the host needs beyond the parent's environment; kept so `relaunch` can start it again.
+  const hostEnv = {
+    PATH: bin + delimiter + process.env.PATH,
+    SHELL: "/bin/sh",
+    KAIRO_STATE_DIR: state,
+    // The backend stops with the app, so a run leaves nothing behind; --daemon runs it as the
+    // standalone daemon instead, and cleanup stops that one too.
+    KAIRO_BACKEND: flags.daemon ? "daemon" : "stdio",
+    // Looking up real adapters in the background is left out unless the run uses one.
+    KAIRO_NO_PROBE: flags["real-claude"] || flags["real-codex"] ? "" : "1",
+    KAIRO_VERIFY_TOKEN: token,
+    KAIRO_VERIFY_INFO: infoFile,
+    KAIRO_VERIFY_ARTIFACTS: artifacts,
+  };
   const child = spawn(
     resolve(repo, "node_modules/.bin/electron"),
     [join(repo, "scripts/verify/host.cjs")],
@@ -159,20 +173,7 @@ async function launch() {
       cwd: repo,
       detached: true,
       stdio: ["ignore", log, log],
-      env: {
-        ...process.env,
-        PATH: bin + delimiter + process.env.PATH,
-        SHELL: "/bin/sh",
-        KAIRO_STATE_DIR: state,
-        // The backend stops with the app, so a run leaves nothing behind; --daemon runs it as the
-        // standalone daemon instead, and cleanup stops that one too.
-        KAIRO_BACKEND: flags.daemon ? "daemon" : "stdio",
-        // Looking up real adapters in the background is left out unless the run uses one.
-        KAIRO_NO_PROBE: flags["real-claude"] || flags["real-codex"] ? "" : "1",
-        KAIRO_VERIFY_TOKEN: token,
-        KAIRO_VERIFY_INFO: infoFile,
-        KAIRO_VERIFY_ARTIFACTS: artifacts,
-      },
+      env: { ...process.env, ...hostEnv },
     },
   );
   child.unref();
@@ -188,6 +189,7 @@ async function launch() {
     state,
     token,
     launcherPid: child.pid,
+    hostEnv,
     commit: head(),
     startedAt: new Date().toISOString(),
     ...seeded,
@@ -349,6 +351,8 @@ if (!command || command === "help") {
   fs-write <path> <text> | fs-rm <path>  change the project's files from outside Kairo
   errors [--clear]                print renderer console errors
   quit                            quit the app like Cmd+Q; a --daemon run's backend may stay
+  relaunch                        start the app again on the same state, as reopening it would
+  daemon                          print the pid of this run's backend daemon, or null
   cleanup                         stop what this run started; evidence is kept`);
   process.exit(command ? 0 : 1);
 }
@@ -384,6 +388,49 @@ if (command === "launch") {
       // Quits the app as Cmd+Q does and leaves the rest alone, to see what outlives it.
       show(await run({ cmd: "quit" }));
       break;
+    case "relaunch": {
+      // Starts the app again on the same state, as reopening it would; the backend daemon, if
+      // there is one, is whatever is still running.
+      const info = join(instance.runDir, "host.json");
+      await rm(info, { force: true });
+      const log = openSync(join(instance.runDir, "host.log"), "a");
+      const child = spawn(
+        resolve(repo, "node_modules/.bin/electron"),
+        [join(repo, "scripts/verify/host.cjs")],
+        {
+          cwd: repo,
+          detached: true,
+          stdio: ["ignore", log, log],
+          env: { ...process.env, ...instance.hostEnv },
+        },
+      );
+      child.unref();
+      closeSync(log);
+      const deadline = Date.now() + 30_000;
+      while (!existsSync(info)) {
+        if (Date.now() > deadline || !alive(child.pid)) fail("The app host did not start.");
+        await sleep(100);
+      }
+      Object.assign(instance, JSON.parse(await readFile(info, "utf8")), {
+        launcherPid: child.pid,
+      });
+      await writeFile(join(instance.runDir, "instance.json"), JSON.stringify(instance, null, 2), {
+        mode: 0o600,
+      });
+      show({ relaunched: true, pid: instance.pid, port: instance.port });
+      break;
+    }
+    case "daemon": {
+      // The backend daemon this run's state directory has, if one is running.
+      let pid = null;
+      try {
+        pid = JSON.parse(readFileSync(join(instance.state, "daemon.lock"), "utf8")).pid;
+      } catch {
+        // No lock: no daemon.
+      }
+      show({ pid: pid && alive(pid) ? pid : null });
+      break;
+    }
     case "dock":
       show(await run({ cmd: "dock" }));
       break;

@@ -95,6 +95,8 @@ launched with `--daemon`. Changing the wire format means bumping `DAEMON_PROTOCO
   click, read and screenshot it through `scripts/verify/control.mjs`.
 - No real agent or provider usage is needed. The Electron smoke harness uses a fixture CLI:
   `node scripts/desktop-smoke.mjs` (needs `pnpm build` and `pnpm desktop:build` first).
+- `node scripts/verify/daemon-e2e.mjs` runs the daemon scenarios in the real app (daemon killed, quit
+  and reopen, other-build replacement, idle stop) on fixture agents. Needs `pnpm build && pnpm desktop:build`.
 - `scripts/desktop-smoke.cjs` is stale (it still clicks `.changed-file-button` and types into the
   Workspace project field, now a dropdown). Fix its selectors before relying on it.
 - In zsh, call the harness through a function, not a variable:
