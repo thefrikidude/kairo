@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { connectDaemon, DaemonRefusedError, type DaemonClient } from "../backend/daemon/client.js";
@@ -43,6 +43,20 @@ async function attempt(options: LaunchOptions, version?: number): Promise<Attemp
     const code = (error as NodeJS.ErrnoException).code;
     // Nothing is listening: the daemon is not running (a leftover token and socket are not one).
     if (code === "ENOENT" || code === "ECONNREFUSED") return { absent: true };
+    // Something holds the socket and says nothing: a frozen daemon. It is not replaced, since it
+    // may still own running agents, so the person is told which process to deal with.
+    if (/did not answer in time/.test((error as Error).message)) {
+      let pid: unknown;
+      try {
+        pid = (JSON.parse(readFileSync(paths.lock, "utf8")) as { pid?: unknown }).pid;
+      } catch {
+        // No readable lock; the message goes without a process number.
+      }
+      throw new Error(
+        `The Kairo backend${pid ? ` (process ${String(pid)})` : ""} is running but not responding. ` +
+          `Stop it${pid ? ` with "kill -9 ${String(pid)}"` : ""} and open Kairo again.`,
+      );
+    }
     throw error;
   }
 }
@@ -134,4 +148,45 @@ function tail(file: string): string {
   } catch {
     return "";
   }
+}
+
+/**
+ * Stops the daemon that holds the state directory without asking it to, for when the app has no
+ * connection to ask over (it is still reconnecting) and the person chose to stop everything. The
+ * pid comes from the ownership lock, so it is checked to still be a daemon before it is signalled.
+ */
+export async function stopDaemonProcess(directory: string, entry: string): Promise<boolean> {
+  let pid: unknown;
+  try {
+    pid = (JSON.parse(await readFile(daemonPaths(directory).lock, "utf8")) as { pid?: unknown })
+      .pid;
+  } catch {
+    return false;
+  }
+  if (!Number.isInteger(pid) || (pid as number) <= 1) return false;
+  const target = pid as number;
+  const command = await new Promise<string>((resolve) =>
+    execFile("ps", ["-o", "command=", "-p", String(target)], (error, out) =>
+      resolve(error ? "" : out),
+    ),
+  );
+  // A recycled pid belongs to something else; only this daemon's own entry file is stopped.
+  if (!command.includes(entry)) return false;
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    try {
+      process.kill(target, signal);
+    } catch {
+      return true;
+    }
+    // A stopped (SIGSTOP) process only dies to SIGKILL, so the first signal gets a short grace.
+    for (let wait = 0; wait < 30; wait++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      try {
+        process.kill(target, 0);
+      } catch {
+        return true;
+      }
+    }
+  }
+  return false;
 }

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { RespawnThrottle } from "../backend/daemon/respawn-throttle.js";
-import { connectOrStart, type LaunchOptions } from "./daemon-launcher.js";
+import { connectOrStart, stopDaemonProcess, type LaunchOptions } from "./daemon-launcher.js";
 
 const entry = fileURLToPath(new URL("../backend/daemon/daemon.js", import.meta.url));
 
@@ -77,5 +78,28 @@ test("a daemon that cannot start reports why, and starts are limited", async () 
     await assert.rejects(connectOrStart(limited), /keeps stopping/);
   } finally {
     await cleanup();
+  }
+});
+
+test("a daemon is stopped by its lock's pid, even when frozen, and only if it is a daemon", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "kl-"));
+  const daemonEntry = join(directory, "daemon.js");
+  const lock = join(directory, "daemon.lock");
+  try {
+    // A process whose command line names the entry, standing in for a daemon.
+    const stand = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", daemonEntry], {
+      stdio: "ignore",
+    });
+    await writeFile(lock, JSON.stringify({ pid: stand.pid }));
+    process.kill(stand.pid!, "SIGSTOP");
+    assert.equal(await stopDaemonProcess(directory, daemonEntry), true);
+    assert.throws(() => process.kill(stand.pid!, 0));
+
+    // A recycled pid (here this very process, which is not a daemon) is left alone.
+    await writeFile(lock, JSON.stringify({ pid: process.pid }));
+    assert.equal(await stopDaemonProcess(directory, daemonEntry), false);
+    process.kill(process.pid, 0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });

@@ -7,6 +7,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const name = path.basename(process.argv[1]);
+// Kairo probes the CLIs with one-shot commands (`claude auth status`, `--version`); a real CLI
+// answers and exits, and a fixture that stayed up would be left running after every run.
+if (
+  process.argv.slice(2).some((arg) => ["auth", "login", "--version", "-v", "--help"].includes(arg))
+) {
+  console.log(`${name} fixture 0.0.0`);
+  process.exit(0);
+}
 const ticker = name === "codex";
 console.log("E2E_READY " + name);
 if (ticker) setInterval(() => console.log("tick"), 80);

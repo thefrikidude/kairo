@@ -1,3 +1,4 @@
+import { endsUnanswered, INTERRUPTED_NOTICE } from "../../../infrastructure/acp/interrupted.js";
 import { homedir } from "node:os";
 import {
   NativeSessionReader,
@@ -512,6 +513,12 @@ export async function createTerminalDesktopRuntime(
       throw new Error("Stop this session's terminal before archiving or deleting it.");
   }
   const ready = (async () => {
+    // Nothing can be answering yet, so a chat whose last message got no outcome was cut off by
+    // the backend stopping; say so rather than leaving the person to wonder.
+    for (const { workspaceId } of store.chatSummaries()) {
+      if (endsUnanswered(store.chatThread(workspaceId).events))
+        store.appendChat(workspaceId, [{ kind: "notice", text: INTERRUPTED_NOTICE }]);
+    }
     catalog = await agents.refresh();
     await lifecycle.reconcile();
     const pending = [...store.workspaces()];

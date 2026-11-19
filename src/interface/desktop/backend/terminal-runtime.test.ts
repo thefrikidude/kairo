@@ -497,3 +497,38 @@ test("navigation bootstrap omits archived history and preparation bodies while d
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a chat whose reply was cut off by the backend stopping says so when the backend starts again", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-interrupted-"));
+  const database = join(root, "state.sqlite");
+  const store = await SqliteTerminalSessionStore.open(database);
+  const directory = join(root, "chat");
+  await mkdir(directory);
+  const chat = store.registerWorkspace({
+    repositoryPath: root,
+    directory,
+    kind: "folder",
+    managed: false,
+    chat: true,
+    name: "chat",
+  });
+  store.appendChat(chat.id, [{ kind: "user", text: "count to forty" }], "claude");
+  const runtime = await createTerminalDesktopRuntime(() => {}, {
+    store,
+    agents: { refresh: async () => [], launch: async () => ({}) as never },
+    worktrees: new GitWorkspaces(join(root, "worktrees")),
+  });
+  try {
+    await runtime.ready;
+    const read = async () =>
+      (await runtime.dispatch({ id: 1, method: "chat:thread", args: [chat.id] })) as {
+        events: { kind: string; text: string }[];
+      };
+    const notices = (await read()).events.filter((event) => event.kind === "notice");
+    assert.equal(notices.length, 1);
+    assert.match(notices[0]!.text, /reply was cut off/);
+  } finally {
+    await runtime.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

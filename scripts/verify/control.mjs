@@ -312,6 +312,22 @@ async function cleanup(instance, options = {}) {
   } catch {
     // No daemon in this run.
   }
+  // Anything else still running out of this run's own folder (a fixture agent a daemon started
+  // detached, say) is this run's too, and is found by that unique path.
+  if (instance.root.includes(`${sep}kairo-verify-`)) {
+    let stray = [];
+    try {
+      stray = execFileSync("pgrep", ["-f", instance.root], { encoding: "utf8" }).split("\n");
+    } catch {
+      // pgrep exits non-zero when nothing matches.
+    }
+    for (const pid of stray.map(Number).filter((pid) => pid > 1 && pid !== process.pid))
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+  }
   const survivors = [instance.pid, instance.launcherPid].filter((pid) => pid && alive(pid));
   if (
     instance.root.startsWith(await realpath(tmpdir())) &&

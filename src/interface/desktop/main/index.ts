@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { readSavedZoom, writeSavedZoom, ZOOM_MAX, ZOOM_MIN } from "./zoom-state.js";
 import { pathToFileURL } from "node:url";
 import { backendReadiness } from "./backend-readiness.js";
-import { connectOrStart } from "./daemon-launcher.js";
+import { connectOrStart, stopDaemonProcess } from "./daemon-launcher.js";
 import type { DaemonClient } from "../backend/daemon/client.js";
 import { RespawnThrottle } from "../backend/daemon/respawn-throttle.js";
 import { ensureStateDir } from "../../../infrastructure/filesystem/platform-paths.js";
@@ -534,11 +534,38 @@ app
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
+/** Rejects when `work` takes longer than `ms`, so a stuck peer cannot hold the app open. */
+const within = <T>(work: Promise<T>, ms: number): Promise<T> =>
+  Promise.race([
+    work,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("The backend did not answer in time.")), ms),
+    ),
+  ]);
 let backendShutdownComplete = false;
 let backendShutdownStarted = false;
 app.on("before-quit", (event) => {
   quitting = true;
   if (backendShutdownComplete) return;
+  if (useDaemon && !daemon && stopEverything) {
+    // Mid-reconnect there is no connection to ask the daemon over, but the person asked for
+    // everything to stop, so the daemon the lock names is stopped directly.
+    event.preventDefault();
+    if (backendShutdownStarted) return;
+    backendShutdownStarted = true;
+    void (async () => {
+      try {
+        const directory = await ensureStateDir();
+        await stopDaemonProcess(directory, join(appRoot, "out/main/daemon.js"));
+      } catch (error) {
+        console.error(`Kairo daemon stop failed: ${(error as Error).message}`);
+      } finally {
+        backendShutdownComplete = true;
+        app.quit();
+      }
+    })();
+    return;
+  }
   if (useDaemon ? !daemon : !backend) return;
   event.preventDefault();
   if (backendShutdownStarted) return;
@@ -548,8 +575,19 @@ app.on("before-quit", (event) => {
       if (!useDaemon) return await request("shutdown");
       // The daemon keeps agents and terminals running after the app quits. It stops only when
       // nothing is running (or the user chose to stop everything), so no work is left unseen.
-      const status = await request<{ busy: boolean }>("daemon:status").catch(() => undefined);
-      if (!status?.busy || stopEverything) await request("shutdown");
+      // A daemon that does not answer (frozen, say) must not keep the app from quitting.
+      const status = await within(request<{ busy: boolean }>("daemon:status"), 3_000).catch(
+        () => undefined,
+      );
+      if (!status?.busy || stopEverything) {
+        try {
+          await within(request("shutdown"), 5_000);
+        } catch (error) {
+          // With no answer, "stop everything" falls back to ending the daemon's process.
+          if (!stopEverything) throw error;
+          await stopDaemonProcess(await ensureStateDir(), join(appRoot, "out/main/daemon.js"));
+        }
+      }
     } catch (error) {
       console.error(`Kairo runtime shutdown failed: ${(error as Error).message}`);
     } finally {

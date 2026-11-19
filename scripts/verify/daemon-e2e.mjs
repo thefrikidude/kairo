@@ -12,7 +12,11 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const control = join(repo, "scripts/verify/control.mjs");
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const c = (...args) =>
-  execFileSync(process.execPath, [control, ...args], { cwd: repo, encoding: "utf8" }).trim();
+  execFileSync(process.execPath, [control, ...args], {
+    cwd: repo,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
 const json = (...args) => JSON.parse(c(...args));
 const evalJs = (code) => JSON.parse(c("eval", code));
 const alive = (pid) => {
@@ -37,6 +41,19 @@ async function until(what, check, ms = 30_000) {
   }
 }
 
+// Real macOS menu clicks on this run's own app process (found by pid, so nothing else is touched).
+const script = (code) => execFileSync("osascript", ["-e", code], { encoding: "utf8" });
+const trayQuitStop = (pid) => {
+  const inProcess = `tell application "System Events" to tell (first process whose unix id is ${pid})`;
+  script(`${inProcess} to click menu bar item 1 of menu bar 2`);
+  script(
+    `${inProcess} to click menu item "Quit and stop agents" of menu 1 of menu bar item 1 of menu bar 2`,
+  );
+};
+const appQuit = (pid) =>
+  script(
+    `tell application "System Events" to tell (first process whose unix id is ${pid}) to click menu item "Quit Kairo" of menu 1 of menu bar item 2 of menu bar 1`,
+  );
 const results = [];
 const check = (name, ok, detail = "") => {
   results.push(ok);
@@ -54,6 +71,7 @@ const stopAll = () =>
   );
 
 c("launch", "--daemon");
+const root = json("status").root;
 try {
   const first = await until("a daemon", daemonPid);
   const running = await until("a running terminal", async () => {
@@ -131,12 +149,41 @@ try {
   c("quit");
   await until("the idle daemon to stop on quit", async () => !(await daemonPid()), 15_000);
   check("an idle daemon stops when the app quits", !(await daemonPid()));
+
+  // 7. The app's own Quit menu item (what Cmd+Q runs) keeps a busy daemon; a daemon that stopped
+  // answering must not keep the app from quitting, and "Quit and stop agents" ends it anyway.
+  c("relaunch");
+  await until("the window", () => terminals());
+  c("start-session", "ticker");
+  const busy = await until("a running agent", async () =>
+    (await terminals()).some((t) => t.state === "running") ? daemonPid() : 0,
+  );
+  const host = json("status").pid;
+  appQuit(host);
+  await until("the app to quit", () => !alive(host), 20_000);
+  check("Quit Kairo from the menu keeps a busy daemon", alive(busy));
+  c("relaunch");
+  await until("the app", () => terminals());
+  const frozen = await daemonPid();
+  process.kill(frozen, "SIGSTOP");
+  const host2 = json("status").pid;
+  trayQuitStop(host2);
+  await until("the app to quit past a frozen daemon", () => !alive(host2), 25_000);
+  check("Quit and stop agents ends a frozen daemon and the app", !alive(frozen) && !alive(host2));
 } catch (error) {
   check("the run completed", false, error.message);
 } finally {
   // The build's age was moved to look like another build; put it back to now.
   utimesSync(join(repo, "out/main/daemon.js"), new Date(), new Date());
   c("cleanup");
+  // Cleanup must leave nothing of this run behind, fixture agents a daemon started included.
+  let left = 0;
+  try {
+    left = execFileSync("pgrep", ["-f", root], { encoding: "utf8" }).trim().split("\n").length;
+  } catch {
+    // pgrep exits non-zero when nothing matches.
+  }
+  check("cleanup leaves no process of the run behind", left === 0, `${left} left`);
 }
 const passed = results.filter(Boolean).length;
 console.log(`\n${passed}/${results.length} passed`);
