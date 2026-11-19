@@ -164,6 +164,9 @@ async function launch() {
         PATH: bin + delimiter + process.env.PATH,
         SHELL: "/bin/sh",
         KAIRO_STATE_DIR: state,
+        // The backend stops with the app, so a run leaves nothing behind; --daemon runs it as the
+        // standalone daemon instead, and cleanup stops that one too.
+        KAIRO_BACKEND: flags.daemon ? "daemon" : "stdio",
         // Looking up real adapters in the background is left out unless the run uses one.
         KAIRO_NO_PROBE: flags["real-claude"] || flags["real-codex"] ? "" : "1",
         KAIRO_VERIFY_TOKEN: token,
@@ -299,6 +302,14 @@ async function cleanup(instance, options = {}) {
       await sleep(signal === "SIGTERM" ? 1500 : 300);
     }
   }
+  // A daemon this run started outlives the app by design; it is found by this run's own lock.
+  try {
+    const lock = JSON.parse(readFileSync(join(instance.state, "daemon.lock"), "utf8"));
+    if (Number.isInteger(lock.pid) && lock.pid > 1) process.kill(lock.pid, "SIGTERM");
+    await sleep(800);
+  } catch {
+    // No daemon in this run.
+  }
   const survivors = [instance.pid, instance.launcherPid].filter((pid) => pid && alive(pid));
   if (
     instance.root.startsWith(await realpath(tmpdir())) &&
@@ -337,6 +348,7 @@ if (!command || command === "help") {
   agent-write <alias> <file> <text>  make a fixture agent write a file
   fs-write <path> <text> | fs-rm <path>  change the project's files from outside Kairo
   errors [--clear]                print renderer console errors
+  quit                            quit the app like Cmd+Q; a --daemon run's backend may stay
   cleanup                         stop what this run started; evidence is kept`);
   process.exit(command ? 0 : 1);
 }
@@ -367,6 +379,10 @@ if (command === "launch") {
       break;
     case "windows":
       show(await run({ cmd: "windows" }));
+      break;
+    case "quit":
+      // Quits the app as Cmd+Q does and leaves the rest alone, to see what outlives it.
+      show(await run({ cmd: "quit" }));
       break;
     case "dock":
       show(await run({ cmd: "dock" }));

@@ -1,18 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { rename, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ensureStateDir } from "../../../../infrastructure/filesystem/platform-paths.js";
 import { createDesktopRuntime } from "../index.js";
 import { acquireOwnership, AlreadyRunningError } from "./ownership.js";
-import { DAEMON_PROTOCOL_VERSION, EXIT_ALREADY_RUNNING, type DaemonIdentity } from "./protocol.js";
+import {
+  DAEMON_PROTOCOL_VERSION,
+  daemonPaths,
+  EXIT_ALREADY_RUNNING,
+  type DaemonIdentity,
+} from "./protocol.js";
 import { startDaemonServer } from "./server.js";
-
-/** Where a client finds the daemon: a socket and the token that opens it. */
-export const daemonPaths = (directory: string) => ({
-  socket: join(directory, "daemon.sock"),
-  token: join(directory, "daemon.token"),
-});
 
 /** Runs the backend on its own, for any number of clients, until it is asked to stop. */
 export async function runDaemon(directory: string, appVersion: string): Promise<void> {

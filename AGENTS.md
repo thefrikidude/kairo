@@ -50,6 +50,13 @@ JSON lines → `terminal-runtime.ts`. Adding a method means touching all of thes
 
 Only the main window is trusted for IPC. Keep it that way.
 
+The backend runs as a detached daemon (`backend/daemon/`): a Unix socket `daemon.sock` in the state
+directory, a token file, and an ownership lock `daemon.lock`. The app connects through
+`main/daemon-launcher.ts`, which starts the daemon if needed and replaces one from another build
+once it is idle. Quitting the app leaves the daemon running while agents or terminals are running.
+`KAIRO_BACKEND=stdio` runs the old child-process backend instead; the verify harness does that unless
+launched with `--daemon`. Changing the wire format means bumping `DAEMON_PROTOCOL_VERSION`.
+
 ## Chat and data model
 
 - A chat is a workspace with `chat: true` (not a path comparison). Its thread id is the workspace

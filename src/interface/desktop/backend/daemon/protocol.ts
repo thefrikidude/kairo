@@ -1,3 +1,5 @@
+import { join } from "node:path";
+
 /**
  * The wire version between a client and the daemon. A daemon outlives app updates, so a client
  * newer than its daemon must not assume features the daemon lacks: when this changes, say in a
@@ -25,3 +27,11 @@ export type HelloReply =
 
 /** A frame that can never be a real message is cut off here, so a stray client cannot fill memory. */
 export const MAX_LINE_BYTES = 8 * 1024 * 1024;
+
+/** Where a client finds the daemon: a socket, and the token file that opens it. */
+export const daemonPaths = (directory: string) => ({
+  socket: join(directory, "daemon.sock"),
+  token: join(directory, "daemon.token"),
+  lock: join(directory, "daemon.lock"),
+  log: join(directory, "daemon.log"),
+});

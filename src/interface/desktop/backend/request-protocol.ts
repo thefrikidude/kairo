@@ -16,6 +16,7 @@ export const methods = new Set([
   "terminal:rename",
   "chat:thread",
   "chat:overview",
+  "daemon:status",
   "usage:get",
   "usage:refresh",
   "chat:background-output",

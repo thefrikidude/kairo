@@ -958,6 +958,13 @@ export async function createTerminalDesktopRuntime(
           return "";
         }
       }
+      case "daemon:status": {
+        // What would be lost if the backend stopped now: terminals still running and chats
+        // that are replying or have background commands.
+        const terminalsRunning = terminals.list().filter((t) => t.state === "running").length;
+        const chatsBusy = chats.busyCount();
+        return { busy: terminalsRunning + chatsBusy > 0, terminalsRunning, chatsBusy };
+      }
       case "usage:get":
         return usage.all();
       case "usage:refresh":

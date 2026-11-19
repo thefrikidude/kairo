@@ -152,6 +152,14 @@ export class AcpChats {
     },
   ) {}
 
+  /** How many chats are replying or have a command running in the background. */
+  busyCount(): number {
+    let count = 0;
+    for (const entry of this.entries.values())
+      if (entry.live.busy || entry.background?.size) count++;
+    return count;
+  }
+
   supports(agentId: string): boolean {
     return !!this.deps.command(agentId);
   }

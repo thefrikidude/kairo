@@ -15,10 +15,15 @@ import {
 } from "electron";
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { readSavedZoom, writeSavedZoom, ZOOM_MAX, ZOOM_MIN } from "./zoom-state.js";
 import { pathToFileURL } from "node:url";
 import { backendReadiness } from "./backend-readiness.js";
+import { connectOrStart } from "./daemon-launcher.js";
+import type { DaemonClient } from "../backend/daemon/client.js";
+import { RespawnThrottle } from "../backend/daemon/respawn-throttle.js";
+import { ensureStateDir } from "../../../infrastructure/filesystem/platform-paths.js";
 import { announce, attention, badgeText, notice, subscriptText, tooltip } from "./attention.js";
 import type { AgentStatus } from "../../../domain/chat.js";
 import { terminalAgentCatalog } from "../../../infrastructure/agents/terminal-agent-catalog.js";
@@ -122,7 +127,70 @@ function assertTrusted(event: IpcMainEvent | IpcMainInvokeEvent): void {
     throw new Error("Untrusted desktop IPC sender.");
 }
 
+// The backend runs as a daemon that outlives this app, unless KAIRO_BACKEND=stdio asks for the
+// older child process that stops with it (the verification harness does, so nothing is left behind).
+const useDaemon = process.env.KAIRO_BACKEND !== "stdio";
+let daemon: DaemonClient | undefined;
+let quitting = false;
+/** Set by "Quit and stop agents": the daemon is stopped even with work in progress. */
+let stopEverything = false;
+const respawns = new RespawnThrottle();
+
+function onBackendEvent(event: string, payload: unknown): void {
+  send(event, payload);
+  if (event === "chat:changed" || event === "sessions:changed") scheduleAttention();
+}
+
+async function connectDaemon(): Promise<void> {
+  const directory = await ensureStateDir();
+  const entry = join(appRoot, "out/main/daemon.js");
+  // Another build of the code means another daemon: the file's age tells builds apart.
+  const built = await stat(entry).then(
+    (info) => Math.round(info.mtimeMs),
+    () => 0,
+  );
+  const client = await connectOrStart({
+    directory,
+    entry,
+    nodeExecutable: process.env.KAIRO_NODE_EXECUTABLE || "node",
+    build: `${app.getVersion()}+${built}`,
+    throttle: respawns,
+    onEvent: onBackendEvent,
+    log: (message) => console.error(`[kairo daemon] ${message}`),
+  });
+  daemon = client;
+  void client.closed.then(() => {
+    if (daemon !== client) return;
+    daemon = undefined;
+    if (quitting) return;
+    send("runtime:error", { error: "Lost the connection to the Kairo backend. Reconnecting…" });
+    backendReady = reconnect();
+  });
+}
+
+/** Connects again with growing pauses until the backend answers, so a restart is a blip. */
+async function reconnect(): Promise<void> {
+  for (let delay = 500; !quitting; delay = Math.min(delay * 2, 10_000)) {
+    try {
+      await connectDaemon();
+      // The UI reads everything again: what happened while the connection was down is unknown.
+      send("sessions:changed", undefined);
+      send("runtime:error", { error: "" });
+      return;
+    } catch (error) {
+      send("runtime:error", { error: (error as Error).message });
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 function startBackend(): Promise<void> {
+  if (!useDaemon) return startChildBackend();
+  backendReady = connectDaemon();
+  return backendReady;
+}
+
+function startChildBackend(): Promise<void> {
   const root = appRoot;
   const entry = join(root, "out/main/backend.js");
   backend = spawn(process.env.KAIRO_NODE_EXECUTABLE || "node", [entry], {
@@ -161,9 +229,7 @@ function startBackend(): Promise<void> {
       return;
     }
     if (typeof message.event === "string") {
-      send(message.event, message.payload);
-      if (message.event === "chat:changed" || message.event === "sessions:changed")
-        scheduleAttention();
+      onBackendEvent(message.event, message.payload);
       return;
     }
     if (typeof message.id !== "number") return;
@@ -179,6 +245,10 @@ function startBackend(): Promise<void> {
 
 async function request<T>(method: string, args: unknown[] = []): Promise<T> {
   await backendReady;
+  if (useDaemon) {
+    if (!daemon) throw new Error("Kairo runtime is unavailable.");
+    return daemon.request<T>(method, args);
+  }
   if (!backend || backend.killed || !backend.stdin.writable)
     throw new Error("Kairo runtime is unavailable.");
   const id = ++nextRequestId;
@@ -403,6 +473,17 @@ function trayMenu(): Menu {
     { label: "Open Kairo", click: showWindow },
     { type: "separator" },
     { label: "Quit Kairo", click: () => app.quit() },
+    ...(useDaemon
+      ? [
+          {
+            label: "Quit and stop agents",
+            click: () => {
+              stopEverything = true;
+              app.quit();
+            },
+          },
+        ]
+      : []),
   ]);
 }
 
@@ -456,17 +537,26 @@ app.on("window-all-closed", () => {
 let backendShutdownComplete = false;
 let backendShutdownStarted = false;
 app.on("before-quit", (event) => {
-  if (backendShutdownComplete || !backend) return;
+  quitting = true;
+  if (backendShutdownComplete) return;
+  if (useDaemon ? !daemon : !backend) return;
   event.preventDefault();
   if (backendShutdownStarted) return;
   backendShutdownStarted = true;
-  void request("shutdown")
-    .catch((error: unknown) => {
+  void (async () => {
+    try {
+      if (!useDaemon) return await request("shutdown");
+      // The daemon keeps agents and terminals running after the app quits. It stops only when
+      // nothing is running (or the user chose to stop everything), so no work is left unseen.
+      const status = await request<{ busy: boolean }>("daemon:status").catch(() => undefined);
+      if (!status?.busy || stopEverything) await request("shutdown");
+    } catch (error) {
       console.error(`Kairo runtime shutdown failed: ${(error as Error).message}`);
-    })
-    .finally(() => {
+    } finally {
       backendShutdownComplete = true;
-      backend?.stdin.end();
+      if (useDaemon) daemon?.close();
+      else backend?.stdin.end();
       app.quit();
-    });
+    }
+  })();
 });
