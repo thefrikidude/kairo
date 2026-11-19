@@ -24,11 +24,6 @@ export async function runDaemon(directory: string, appVersion: string): Promise<
     protocol: DAEMON_PROTOCOL_VERSION,
     appVersion,
   };
-  // Written by rename, so a client never reads half a token.
-  const scratch = `${paths.token}.${process.pid}`;
-  await writeFile(scratch, token, { mode: 0o600 });
-  await rename(scratch, paths.token);
-
   let runtime: Awaited<ReturnType<typeof createDesktopRuntime>> | undefined;
   let stopping = false;
   let server: Awaited<ReturnType<typeof startDaemonServer>> | undefined;
@@ -67,6 +62,12 @@ export async function runDaemon(directory: string, appVersion: string): Promise<
     },
     onShutdown: () => void stop(0),
   });
+  // The token is what tells a client the daemon is there, so it appears only once the socket
+  // listens; a client that reads it never meets a missing socket. Written by rename, so it is
+  // never read half written.
+  const scratch = `${paths.token}.${process.pid}`;
+  await writeFile(scratch, token, { mode: 0o600 });
+  await rename(scratch, paths.token);
   process.once("SIGTERM", () => void stop(0));
   process.once("SIGINT", () => void stop(0));
   // The daemon is only usable once the runtime is; a runtime that cannot start ends it.
