@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -148,6 +148,51 @@ test("a daemon that was killed leaves a lock and a socket, and the next one star
   } finally {
     first.child.kill("SIGKILL");
     second?.child.kill("SIGKILL");
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("a daemon survives hostile input, answers unknown requests and cuts off endless lines", async () => {
+  const directory = await temp();
+  const { child, exited } = start(directory);
+  try {
+    const socketPath = join(directory, "daemon.sock");
+    await until(() => existsSync(join(directory, "daemon.token")), "the daemon to publish");
+    const token = (await readFile(join(directory, "daemon.token"), "utf8")).trim();
+    const raw = (payload: string | Buffer) =>
+      new Promise<void>((resolve) => {
+        const socket = connect(socketPath);
+        socket.on("error", () => {});
+        socket.once("connect", () => socket.write(payload));
+        setTimeout(() => {
+          socket.destroy();
+          resolve();
+        }, 100);
+      });
+    // "null" and "[]" once threw out of the hello handler and ended the daemon.
+    for (const payload of ["null\n", "[]\n", '{"type":"hello","token":5}\n', "\u0000\u0001\n"])
+      await raw(payload);
+    const client = await connectDaemon({ socketPath, token, clientId: "t" });
+    await assert.rejects(client.request("not:a:method"), /not one the daemon accepts/);
+
+    // A peer that never sends a newline is dropped instead of being buffered.
+    const flood = connect(socketPath);
+    flood.on("error", () => {});
+    const closed = new Promise<void>((resolve) => flood.once("close", () => resolve()));
+    const chunk = Buffer.alloc(1024 * 1024, 97);
+    for (let sent = 0; sent < 12 && !flood.destroyed; sent++) {
+      flood.write(chunk);
+      await sleep(20);
+    }
+    await Promise.race([closed, sleep(5000).then(() => assert.fail("the flood was not cut off"))]);
+
+    assert.ok((await client.request<object>("bootstrap")) !== undefined);
+    assert.equal(child.exitCode, null);
+    client.close();
+    child.kill("SIGTERM");
+    await exited;
+  } finally {
+    child.kill("SIGKILL");
     await rm(directory, { recursive: true, force: true });
   }
 });

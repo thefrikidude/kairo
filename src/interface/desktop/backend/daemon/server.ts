@@ -1,9 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { chmod, unlink } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
-import { createInterface } from "node:readline";
 import type { DesktopRequest } from "../index.js";
 import { parseRequest } from "../request-protocol.js";
+import { readLines } from "./line-reader.js";
 import {
   DAEMON_PROTOCOL_VERSION,
   MAX_LINE_BYTES,
@@ -69,23 +69,21 @@ export async function startDaemonServer(options: {
       all.delete(socket);
       authed.delete(socket);
     });
-    const lines = createInterface({ input: socket, crlfDelay: Infinity });
-    lines.on("error", () => {});
     const hello = setTimeout(() => socket.destroy(), HELLO_TIMEOUT_MS);
+    socket.on("close", () => clearTimeout(hello));
     let greeted = false;
-    lines.on("line", (line) => {
-      if (line.length > MAX_LINE_BYTES) return socket.destroy();
+    const handle = (line: string): void => {
       if (!greeted) {
         clearTimeout(hello);
         const reply = greet(line, options);
         write(socket, reply);
-        if (!reply.ok) return socket.end();
+        if (!reply.ok) return void socket.end();
         greeted = true;
         authed.add(socket);
         return;
       }
       const request = parseRequest(line);
-      if (!request) return;
+      if (!request) return refuse(socket, line);
       void options.dispatch(request).then(
         (result) => {
           write(socket, { id: request.id, result });
@@ -97,7 +95,20 @@ export async function startDaemonServer(options: {
             error: error instanceof Error ? error.message : String(error),
           }),
       );
-    });
+    };
+    readLines(
+      socket,
+      MAX_LINE_BYTES,
+      (line) => {
+        // Nothing a peer sends may throw out of here: that would end the daemon for everyone.
+        try {
+          handle(line);
+        } catch {
+          socket.destroy();
+        }
+      },
+      () => socket.destroy(),
+    );
   });
 
   // The socket is created owner-only from the start, with no window where it is more open.
@@ -130,14 +141,28 @@ export async function startDaemonServer(options: {
   };
 }
 
-function greet(line: string, options: { token: string; identity: DaemonIdentity }): HelloReply {
-  let hello: Partial<Hello>;
+/** Answers a request that could not be run, so the caller is not left waiting for it. */
+function refuse(socket: Socket, line: string): void {
+  let id: unknown;
   try {
-    hello = JSON.parse(line) as Partial<Hello>;
+    id = (JSON.parse(line) as { id?: unknown } | null)?.id;
+  } catch {
+    return;
+  }
+  if (Number.isSafeInteger(id) && !socket.destroyed)
+    socket.write(
+      `${JSON.stringify({ id, error: "That request is not one the daemon accepts." })}\n`,
+    );
+}
+
+function greet(line: string, options: { token: string; identity: DaemonIdentity }): HelloReply {
+  let hello: Partial<Hello> | null;
+  try {
+    hello = JSON.parse(line) as Partial<Hello> | null;
   } catch {
     return { type: "hello", ok: false, error: "The first message must be a hello." };
   }
-  if (hello.type !== "hello" || typeof hello.token !== "string")
+  if (!hello || hello.type !== "hello" || typeof hello.token !== "string")
     return { type: "hello", ok: false, error: "The first message must be a hello." };
   if (!sameToken(hello.token, options.token))
     return { type: "hello", ok: false, error: "The token was not accepted." };
