@@ -109,7 +109,9 @@ export const TerminalView = memo(function TerminalView({
     let sequence = -1;
     let queue: TerminalData[] = [];
     const fail = (error: unknown) => {
-      if (!disposed) onError(message(error));
+      // A terminal that was closed under us (the daemon was replaced, say) disappears from the
+      // list on its own; telling the user about the write that raced with that only misleads.
+      if (!disposed && !/This terminal was closed/.test(message(error))) onError(message(error));
     };
     const write = (data: string, acknowledged?: number) =>
       term.write(data, () => {
