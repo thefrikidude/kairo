@@ -7,6 +7,7 @@ import {
   screen,
   Menu,
   nativeImage,
+  Notification,
   Tray,
   type MenuItemConstructorOptions,
   type IpcMainEvent,
@@ -18,6 +19,9 @@ import { join } from "node:path";
 import { readSavedZoom, writeSavedZoom, ZOOM_MAX, ZOOM_MIN } from "./zoom-state.js";
 import { pathToFileURL } from "node:url";
 import { backendReadiness } from "./backend-readiness.js";
+import { announce, attention, badgeText, notice, tooltip } from "./attention.js";
+import type { AgentStatus } from "../../../domain/chat.js";
+import { terminalAgentCatalog } from "../../../infrastructure/agents/terminal-agent-catalog.js";
 
 const appRoot = process.cwd();
 const appIconPath = join(appRoot, "src/interface/desktop/assets/kairo-icon.png");
@@ -158,6 +162,8 @@ function startBackend(): Promise<void> {
     }
     if (typeof message.event === "string") {
       send(message.event, message.payload);
+      if (message.event === "chat:changed" || message.event === "sessions:changed")
+        scheduleAttention();
       return;
     }
     if (typeof message.id !== "number") return;
@@ -343,13 +349,61 @@ function createTray(): void {
   icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip("Kairo is running");
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: "Open Kairo", click: showWindow },
-      { type: "separator" },
-      { label: "Quit Kairo", click: () => app.quit() },
-    ]),
-  );
+  tray.setContextMenu(trayMenu());
+  scheduleAttention();
+}
+
+// The menu bar item and the Dock icon show how many chats need the user, and a desktop
+// notification says so when Kairo is not in front. Chats are read again shortly after any change.
+let attentionTimer: ReturnType<typeof setTimeout> | undefined;
+let attentionSeen: Set<string> | undefined;
+let attentionNow = attention([]);
+function scheduleAttention(): void {
+  if (attentionTimer) return;
+  attentionTimer = setTimeout(() => {
+    attentionTimer = undefined;
+    void refreshAttention();
+  }, 400);
+}
+async function refreshAttention(): Promise<void> {
+  let statuses: AgentStatus[];
+  try {
+    statuses = await request<AgentStatus[]>("chat:overview");
+  } catch {
+    return;
+  }
+  attentionNow = attention(statuses);
+  const badge = badgeText(attentionNow);
+  app.dock?.setBadge(badge);
+  tray?.setTitle(badge ? ` ${badge}` : "");
+  tray?.setToolTip(tooltip(attentionNow));
+  tray?.setContextMenu(trayMenu());
+  const { fresh, seen } = announce(attentionSeen, attentionNow);
+  attentionSeen = seen;
+  if (!fresh.length || (mainWindow?.isFocused() && mainWindow.isVisible())) return;
+  const names = new Map(terminalAgentCatalog.map((agent) => [agent.id, agent.name]));
+  for (const item of fresh.slice(0, 3)) {
+    const words = notice(item, (id) => (id && names.get(id)) || "An agent");
+    const popup = new Notification(words);
+    popup.on("click", () => openChat(item.id));
+    popup.show();
+  }
+}
+function openChat(id: string): void {
+  showWindow();
+  send("attention:open", id);
+}
+function trayMenu(): Menu {
+  const waiting = attentionNow.items.slice(0, 6).map((item) => ({
+    label: `${item.state === "failed" ? "Failed" : "Needs you"}: ${item.title}`.slice(0, 60),
+    click: () => openChat(item.id),
+  }));
+  return Menu.buildFromTemplate([
+    ...(waiting.length ? [...waiting, { type: "separator" as const }] : []),
+    { label: "Open Kairo", click: showWindow },
+    { type: "separator" },
+    { label: "Quit Kairo", click: () => app.quit() },
+  ]);
 }
 
 function createWindow(): void {

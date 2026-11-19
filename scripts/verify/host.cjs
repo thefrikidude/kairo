@@ -53,6 +53,8 @@ const commands = {
       title: window.isDestroyed() ? "" : window.getTitle(),
       hash: window.isDestroyed() ? "" : new URL(window.webContents.getURL()).hash,
     })),
+  // What the Dock icon shows, for checking the attention badge from outside the page.
+  dock: async () => app.dock?.getBadge() ?? null,
   eval: async (body) => target(body).webContents.executeJavaScript(String(body.code)),
   click: async (body) => {
     const code = `(() => {

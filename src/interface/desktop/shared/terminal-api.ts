@@ -160,6 +160,8 @@ export interface TerminalDesktopApi {
   /** Fires with a chat's workspace id when its history or live reply changed. */
   onChatChanged(listener: (workspaceId: string) => void): () => void;
   onUsageChanged(listener: () => void): () => void;
+  /** A notification or the menu bar item asked to open this chat. */
+  onOpenChat(listener: (workspaceId: string) => void): () => void;
   /** Page zoom is owned by the main process so menu shortcuts and the indicator agree. */
   /** Moves the window with the pointer while on; used when the page is zoomed, see main.tsx. */
   dragWindow(active: boolean): Promise<void>;

@@ -368,6 +368,9 @@ if (command === "launch") {
     case "windows":
       show(await run({ cmd: "windows" }));
       break;
+    case "dock":
+      show(await run({ cmd: "dock" }));
+      break;
     case "eval":
       show(await evalIn(args[0] ?? fail("Give the JavaScript to run.")));
       break;

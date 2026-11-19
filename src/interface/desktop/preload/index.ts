@@ -83,6 +83,7 @@ const api: DesktopApi = {
   onSessionsChanged: (listener) => subscribe("sessions:changed", listener),
   onChatChanged: (listener) => subscribe("chat:changed", listener),
   onUsageChanged: (listener) => subscribe("usage:changed", listener),
+  onOpenChat: (listener) => subscribe("attention:open", listener),
   dragWindow: (active) => ipcRenderer.invoke("window:drag", active),
   onZoom: (listener) => subscribe("zoom:changed", listener),
   adjustZoom: (delta) => ipcRenderer.invoke("zoom:adjust", delta),

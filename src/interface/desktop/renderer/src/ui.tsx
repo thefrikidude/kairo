@@ -617,6 +617,10 @@ export function DesktopApp(): React.JSX.Element {
       return tab ? window.kairo.bootstrap(true) : value;
     });
   };
+  // A notification or the menu bar item asked for a chat; the latest function is always used.
+  const openFromOutside = useRef(chooseWorkspace);
+  openFromOutside.current = chooseWorkspace;
+  useEffect(() => window.kairo.onOpenChat((id) => void openFromOutside.current(id)), []);
   /** Creates the chat or workspace chosen on the start screen and opens it with the first message. */
   const startConversation = async (options: StartOptions) => {
     const agentName = state?.agents.find((agent) => agent.id === options.agentId)?.name;
