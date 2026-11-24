@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { access, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { WorkspaceTerminals, asksForInput } from "./workspace-terminals.js";
+import { WorkspaceTerminals, asksForInput, defaultTerminalShell } from "./workspace-terminals.js";
 import { terminalProcesses } from "./terminal-processes.js";
 import type { TerminalData } from "../../domain/workspace-terminal.js";
 
@@ -386,4 +386,16 @@ test("shells do not inherit Terminal.app session variables", async (t) => {
   await waitUntil(() => service.attach(shell.id).buffer.includes("KAIRO_READY>"));
   service.input(shell.id, 'echo "<${TERM_SESSION_ID:-none}><${SHELL_SESSIONS_DISABLE}>"\r');
   await waitUntil(() => service.attach(shell.id).buffer.includes("<none><1>"));
+});
+
+test("defaultTerminalShell falls back to bash on Linux and zsh on macOS", () => {
+  assert.equal(defaultTerminalShell("linux", {}), "/bin/bash");
+  assert.equal(defaultTerminalShell("linux", { SHELL: "   " }), "/bin/bash");
+  assert.equal(defaultTerminalShell("linux", { SHELL: "/usr/bin/fish" }), "/usr/bin/fish");
+  assert.equal(defaultTerminalShell("darwin", {}), "/bin/zsh");
+  assert.equal(defaultTerminalShell("darwin", { SHELL: "" }), "/bin/zsh");
+  assert.equal(defaultTerminalShell("darwin", { SHELL: "/bin/bash" }), "/bin/bash");
+  assert.equal(defaultTerminalShell("win32", {}), "cmd.exe");
+  assert.equal(defaultTerminalShell("win32", { COMSPEC: "  " }), "cmd.exe");
+  assert.equal(defaultTerminalShell("win32", { COMSPEC: "C:\\pwsh.exe" }), "C:\\pwsh.exe");
 });

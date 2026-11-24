@@ -51,6 +51,17 @@ const waitingPrompt =
 // eslint-disable-next-line no-control-regex
 const ansi = /\x1b(?:\[[0-?]*[ -\/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
+/** Picks the interactive shell to launch when no explicit override is configured. */
+export function defaultTerminalShell(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (platform === "win32") return env.COMSPEC?.trim() || "cmd.exe";
+  const configured = env.SHELL?.trim();
+  if (configured) return configured;
+  return platform === "darwin" ? "/bin/zsh" : "/bin/bash";
+}
+
 /** True when the visible tail of the output looks like the program is asking the user to decide. */
 export function asksForInput(buffer: string): boolean {
   const lines = buffer
@@ -245,11 +256,7 @@ export class WorkspaceTerminals {
     if (this.closed) throw new Error("Kairo is shutting down.");
     if (this.records.size >= 20)
       throw new Error("Close an unused terminal before opening another (20 terminal limit).");
-    const shell =
-      this.options.shell ??
-      (process.platform === "win32"
-        ? process.env.COMSPEC || "cmd.exe"
-        : process.env.SHELL || "/bin/zsh");
+    const shell = this.options.shell ?? defaultTerminalShell();
     if (launch && process.platform === "win32")
       throw new Error("Agent shell sessions currently require macOS or Linux.");
     const command = launch ? startupCommand(launch) : undefined;
