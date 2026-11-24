@@ -124,12 +124,10 @@ An earlier version had a built-in model engine with its own chat records. The fi
 pnpm check
 pnpm test
 pnpm desktop:build
-node scripts/desktop-smoke.mjs
+node scripts/verify/daemon-e2e.mjs
 ```
 
 Set `KAIRO_ACP_AGENT` to a JSON array such as `["node","dist/infrastructure/acp/fixture-agent.js"]` to chat with a small fixture agent instead of the real adapter; the chat and delegation tests use it, so they need no agent or provider usage. `scripts/verify/control.mjs` launches an isolated app with fixture agents so a change can be driven and screenshotted like a user would (see `.claude/skills/verify-kairo`).
-
-The desktop smoke uses a fixture CLI in temporary Git workspaces. It checks terminal keyboard input, plain-terminal and agent tabs, working/waiting/idle status dots, the installed-first agent picker, project setup from the palette, the one-time `.env` copy offer, background isolated worktrees, independent ignored-file copies, workspace navigation, keyboard palettes and commands, diffs, mouse pin/unpin, workspace/session archives, the single settings page, restoration and exact conversation recovery after restart. It removes temporary state and checks that owned terminal processes stopped. `KAIRO_SMOKE_OUTPUT` selects the screenshot and metrics directory.
 
 An additional **opt-in, experimental** smoke exercises installed, authenticated Codex and OpenCode:
 
@@ -141,8 +139,4 @@ It sends small proof tasks to real agents and can consume provider usage. `KAIRO
 
 `node scripts/desktop-benchmark.mjs` measures fresh launches and painted session switching with 24 workspace/session records and fixture CLI terminals. `KAIRO_BENCH_RUNS` controls sample count; `KAIRO_BENCH_OUTPUT` selects the report directory. Stage measurements separate Kairo-owned RSS from shells/agents, and include noisy output and three open/close recovery cycles. `KAIRO_BENCH_EMPTY=1` measures idle startup and memory. Shared pages may be counted repeatedly. Compare compatible terminal-desktop revisions only.
 
-Implementation checkpoints and remaining verification are recorded in [the terminal desktop plan](docs/terminal-agent-desktop-plan.md). Orca-derived catalog metadata is attributed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-The workspace-first delivery and benchmark methodology are recorded in [the workspace workflow checkpoint](docs/workspace-workflow.md). The current TypeScript/Electron optimizations and measured limits are recorded in [the resource checkpoint](docs/lightweight-electron.md).
-
-The recorded five-run M2/macOS comparison measured a 47.2% reduction in renderer build bytes, with Kairo-owned median RSS decreasing from 479.3 to 443.2 MiB at idle and from 551.5 to 518.9 MiB with eleven terminals. These are fixture measurements on one machine; renderer bytes exclude Electron and backend dependencies. Kairo still ships an Electron interface, and a packaged application size has not been measured. See the resource checkpoint for methodology, startup and switching results, and full reports.
+Orca-derived catalog metadata is attributed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
