@@ -30,6 +30,7 @@
     "desktop:dev": "node node_modules/electron/install.js && ELECTRON_ENTRY=out/main/index.js electron-vite dev --watch",
     "desktop:build": "electron-vite build",
     "desktop:preview": "node node_modules/electron/install.js && ELECTRON_ENTRY=out/main/index.js electron-vite preview",
+    "daemon:bundle:linux": "node scripts/build-linux-daemon-bundle.mjs",
     "postinstall": "node scripts/prepare-terminal.cjs"
   },
   "dependencies": {
