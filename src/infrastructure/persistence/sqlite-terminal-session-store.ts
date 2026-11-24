@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import type { ProjectPreferences, WorkspaceOperation } from "../../domain/task-workspace.js";
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
+import type { Host, RemoteWorkspaceSummary } from "../../domain/host.js";
 import type { TaskWorkspace } from "../../domain/task-workspace.js";
 import type {
   ChatCommand,
@@ -207,6 +208,25 @@ export class SqliteTerminalSessionStore {
           db.pragma("user_version = 10");
         })();
       }
+      if ((db.pragma("user_version", { simple: true }) as number) < 11) {
+        db.transaction(() => {
+          // The machines this app talks to, and a cache of the workspaces on each (ADR 0006).
+          // Workspaces name a host through host_id, which is not a foreign key because SQLite
+          // cannot add one to an existing table; "local" is always here. A remote daemon runs the
+          // same code, so it also gets these tables, unused.
+          db.exec(`CREATE TABLE hosts (
+              id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL
+            );
+            CREATE TABLE remote_workspaces (
+              host_id TEXT NOT NULL REFERENCES hosts(id), id TEXT NOT NULL, name TEXT NOT NULL,
+              branch TEXT, last_active_at INTEGER, PRIMARY KEY (host_id, id)
+            );`);
+          db.prepare(
+            "INSERT INTO hosts(id, name, kind, created_at) VALUES ('local', ?, 'local', ?)",
+          ).run("This computer", Date.now());
+          db.pragma("user_version = 11");
+        })();
+      }
       db.pragma("foreign_keys=ON");
       return new SqliteTerminalSessionStore(db);
     } catch (error) {
@@ -216,6 +236,49 @@ export class SqliteTerminalSessionStore {
   }
   close(): void {
     this.db.close();
+  }
+  hosts(): Host[] {
+    const rows = this.db.prepare("SELECT * FROM hosts ORDER BY rowid").all() as Record<
+      string,
+      unknown
+    >[];
+    return rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      kind: String(row.kind),
+      createdAt: Number(row.created_at),
+    }));
+  }
+  addHost(input: Pick<Host, "id" | "name" | "kind">): Host {
+    const host: Host = { ...input, createdAt: Date.now() };
+    this.db
+      .prepare("INSERT INTO hosts(id, name, kind, created_at) VALUES (?, ?, ?, ?)")
+      .run(host.id, host.name, host.kind, host.createdAt);
+    return host;
+  }
+  /** Swaps one host's cached list for the live one its daemon just reported. */
+  replaceRemoteWorkspaces(hostId: string, items: Omit<RemoteWorkspaceSummary, "hostId">[]): void {
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM remote_workspaces WHERE host_id=?").run(hostId);
+      const insert = this.db.prepare(
+        "INSERT INTO remote_workspaces(host_id, id, name, branch, last_active_at) VALUES (?, ?, ?, ?, ?)",
+      );
+      for (const item of items) {
+        insert.run(hostId, item.id, item.name, item.branch ?? null, item.lastActiveAt ?? null);
+      }
+    })();
+  }
+  remoteWorkspaces(hostId: string): RemoteWorkspaceSummary[] {
+    const rows = this.db
+      .prepare("SELECT * FROM remote_workspaces WHERE host_id=? ORDER BY rowid")
+      .all(hostId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: String(row.id),
+      hostId: String(row.host_id),
+      name: String(row.name),
+      ...(row.branch == null ? {} : { branch: String(row.branch) }),
+      ...(row.last_active_at == null ? {} : { lastActiveAt: Number(row.last_active_at) }),
+    }));
   }
   registerWorkspace(input: Omit<TaskWorkspace, "id" | "createdAt" | "removedAt">): TaskWorkspace {
     let previous = this.workspaces(true).find((item) => item.directory === input.directory);

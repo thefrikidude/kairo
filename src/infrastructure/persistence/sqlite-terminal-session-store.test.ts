@@ -274,7 +274,7 @@ test("tasks and parent links are added to a version 4 database, and survive a re
   // Put the database back to how version 4 left it.
   const legacy = new Database(path);
   legacy.exec(
-    `DROP TABLE chat_agent_sessions; DROP TABLE chat_handoffs; DROP TABLE agent_choices; DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id; ALTER TABLE task_workspaces DROP COLUMN host_id;`,
+    `DROP TABLE chat_agent_sessions; DROP TABLE chat_handoffs; DROP TABLE agent_choices; DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id; ALTER TABLE task_workspaces DROP COLUMN host_id; DROP TABLE remote_workspaces; DROP TABLE hosts;`,
   );
   // A version 4 chat keeps its agent's conversation in the thread row.
   legacy
@@ -480,7 +480,9 @@ test("a database from before hosts existed opens with every workspace on the loc
   store.close();
   // Put the database back to how version 9 left it, before workspaces had a host.
   const legacy = new Database(path);
-  legacy.exec("ALTER TABLE task_workspaces DROP COLUMN host_id");
+  legacy.exec(
+    "ALTER TABLE task_workspaces DROP COLUMN host_id; DROP TABLE remote_workspaces; DROP TABLE hosts;",
+  );
   legacy.pragma("user_version = 9");
   legacy.close();
   store = await SqliteTerminalSessionStore.open(path);
@@ -513,6 +515,83 @@ test("a new workspace is on the local host and stays there when registered again
     store = await SqliteTerminalSessionStore.open(path);
     assert.equal(store.registerWorkspace(input).id, first.id);
     assert.equal(store.workspace(first.id)?.hostId, "local");
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a version 10 database gains the local host once, and no other host", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
+  const path = join(root, "sessions.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  store.close();
+  // Put the database back to how version 10 left it, before the hosts table existed.
+  const legacy = new Database(path);
+  legacy.exec("DROP TABLE IF EXISTS remote_workspaces; DROP TABLE IF EXISTS hosts;");
+  legacy.pragma("user_version = 10");
+  legacy.close();
+  store = await SqliteTerminalSessionStore.open(path);
+  try {
+    assert.deepEqual(
+      store.hosts().map((host) => [host.id, host.kind]),
+      [["local", "local"]],
+    );
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.equal(store.hosts().length, 1);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("an added host is listed with its details and survives a restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
+  const path = join(root, "sessions.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    const added = store.addHost({ id: "box-1", name: "Sandbox one", kind: "docker" });
+    assert.deepEqual([added.id, added.name, added.kind], ["box-1", "Sandbox one", "docker"]);
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.deepEqual(
+      store.hosts().map((host) => [host.id, host.name, host.kind]),
+      [
+        ["local", "This computer", "local"],
+        ["box-1", "Sandbox one", "docker"],
+      ],
+    );
+    assert.throws(() => store.addHost({ id: "box-1", name: "Again", kind: "docker" }), /UNIQUE/);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("replacing a host's cached workspaces swaps only that host's list", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
+  const path = join(root, "sessions.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    store.addHost({ id: "box-1", name: "One", kind: "docker" });
+    store.addHost({ id: "box-2", name: "Two", kind: "docker" });
+    store.replaceRemoteWorkspaces("box-1", [
+      { id: "a", name: "Fix login", branch: "fix-login", lastActiveAt: 10 },
+      { id: "b", name: "Docs" },
+    ]);
+    store.replaceRemoteWorkspaces("box-2", [{ id: "a", name: "Same id, other host" }]);
+    store.replaceRemoteWorkspaces("box-1", [{ id: "c", name: "New list", lastActiveAt: 20 }]);
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.deepEqual(store.remoteWorkspaces("box-1"), [
+      { id: "c", hostId: "box-1", name: "New list", lastActiveAt: 20 },
+    ]);
+    assert.deepEqual(
+      store.remoteWorkspaces("box-2").map((item) => item.name),
+      ["Same id, other host"],
+    );
+    assert.throws(() => store.replaceRemoteWorkspaces("nope", [{ id: "x", name: "X" }]), /FOREIGN/);
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });
