@@ -8,6 +8,11 @@ export interface TaskWorkspace {
   /** Commit used for workspace review; stays stable when its branch advances. */
   baseCommit?: string;
   managed: boolean;
+  /**
+   * Which machine's daemon owns this workspace; "local" is the computer running the app. Always
+   * set on workspaces read from the store; optional so code that describes one need not know it.
+   */
+  hostId?: string;
   createdAt: number;
   removedAt?: number;
   name?: string;

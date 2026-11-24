@@ -200,6 +200,13 @@ export class SqliteTerminalSessionStore {
           db.pragma("user_version = 9");
         })();
       }
+      if ((db.pragma("user_version", { simple: true }) as number) < 10) {
+        db.transaction(() => {
+          // Which host's daemon owns a workspace; every workspace so far lives on this computer.
+          db.exec(`ALTER TABLE task_workspaces ADD COLUMN host_id TEXT NOT NULL DEFAULT 'local'`);
+          db.pragma("user_version = 10");
+        })();
+      }
       db.pragma("foreign_keys=ON");
       return new SqliteTerminalSessionStore(db);
     } catch (error) {
@@ -222,6 +229,8 @@ export class SqliteTerminalSessionStore {
     const workspace: TaskWorkspace = {
       ...previous,
       ...input,
+      // Every workspace is local until hosts exist; a caller cannot choose one yet.
+      hostId: previous?.hostId ?? "local",
       name: previous?.name ?? input.name ?? input.branch ?? basename(input.directory),
       id: previous?.id ?? `ws-${randomUUID()}`,
       createdAt: previous?.createdAt ?? Date.now(),
@@ -230,8 +239,8 @@ export class SqliteTerminalSessionStore {
     };
     this.db
       .prepare(
-        `INSERT INTO task_workspaces(id, repository_path, directory, kind, branch, base_commit, managed, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(directory) DO UPDATE SET repository_path=excluded.repository_path, kind=excluded.kind, branch=excluded.branch, base_commit=excluded.base_commit, managed=excluded.managed`,
+        `INSERT INTO task_workspaces(id, repository_path, directory, kind, branch, base_commit, managed, host_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(directory) DO UPDATE SET repository_path=excluded.repository_path, kind=excluded.kind, branch=excluded.branch, base_commit=excluded.base_commit, managed=excluded.managed`,
       )
       .run(
         workspace.id,
@@ -241,6 +250,7 @@ export class SqliteTerminalSessionStore {
         workspace.branch ?? null,
         workspace.baseCommit ?? null,
         workspace.managed ? 1 : 0,
+        workspace.hostId,
         workspace.createdAt,
       );
     this.db
@@ -298,6 +308,7 @@ export class SqliteTerminalSessionStore {
       branch: row.branch == null ? undefined : String(row.branch),
       baseCommit: row.base_commit == null ? undefined : String(row.base_commit),
       managed: Boolean(row.managed),
+      hostId: String(row.host_id),
       createdAt: Number(row.created_at),
       removedAt: row.removed_at == null ? undefined : Number(row.removed_at),
     }));

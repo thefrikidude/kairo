@@ -274,7 +274,7 @@ test("tasks and parent links are added to a version 4 database, and survive a re
   // Put the database back to how version 4 left it.
   const legacy = new Database(path);
   legacy.exec(
-    `DROP TABLE chat_agent_sessions; DROP TABLE chat_handoffs; DROP TABLE agent_choices; DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id;`,
+    `DROP TABLE chat_agent_sessions; DROP TABLE chat_handoffs; DROP TABLE agent_choices; DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id; ALTER TABLE task_workspaces DROP COLUMN host_id;`,
   );
   // A version 4 chat keeps its agent's conversation in the thread row.
   legacy
@@ -461,6 +461,58 @@ test("a tool call's record is linked to its chat event, updated in place, and cu
     assert.equal(after[2]!.tool?.status, "interrupted");
     store.deleteChat(chat.id);
     assert.deepEqual(store.toolCalls(chat.id), []);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a database from before hosts existed opens with every workspace on the local host, once", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
+  const path = join(root, "sessions.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  const workspace = store.registerWorkspace({
+    directory: root,
+    repositoryPath: root,
+    kind: "folder",
+    managed: false,
+  });
+  store.close();
+  // Put the database back to how version 9 left it, before workspaces had a host.
+  const legacy = new Database(path);
+  legacy.exec("ALTER TABLE task_workspaces DROP COLUMN host_id");
+  legacy.pragma("user_version = 9");
+  legacy.close();
+  store = await SqliteTerminalSessionStore.open(path);
+  try {
+    assert.equal(store.workspace(workspace.id)?.hostId, "local");
+    store.close();
+    // Opening again must not repeat the migration or change the host.
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.equal(store.workspace(workspace.id)?.hostId, "local");
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a new workspace is on the local host and stays there when registered again", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
+  const path = join(root, "sessions.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    const input = {
+      directory: root,
+      repositoryPath: root,
+      kind: "folder",
+      managed: false,
+    } as const;
+    const first = store.registerWorkspace(input);
+    assert.equal(first.hostId, "local");
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.equal(store.registerWorkspace(input).id, first.id);
+    assert.equal(store.workspace(first.id)?.hostId, "local");
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });
