@@ -65,7 +65,7 @@ This is **off by default**, because agents such as Claude already split work on 
 
 Inside a Git project each task gets its own worktree on a new branch from the chat's branch, so parallel tasks cannot overwrite each other; elsewhere a task works in the chat's folder. Tasks appear nested under their chat in the sidebar and as cards in the chat. A task that needs approval shows **Needs you** with the agent's options on the card, and a wait ends early when that happens, so the agent can tell you. At most four tasks run at once and the rest queue. A task's own chat gets no tools, so tasks cannot start more tasks.
 
-Each agent session gets its own token for the tool server, which only listens on the loopback interface and stops working when that session ends. Merging a task's branch back is up to you. Today only Claude can take tasks, and agents and tasks stop when Kairo quits; tasks still running then are marked interrupted on the next start. The design and its limits are in [the orchestrator notes](docs/orchestrator-slice-1.md).
+Each agent session gets its own token for the tool server, which only listens on the loopback interface and stops working when that session ends. Merging a task's branch back is up to you. Claude and Codex can take tasks. Tasks still running when Kairo's background process restarts are marked interrupted. The design is described in [the orchestrator notes](docs/internals/orchestrator.md).
 
 ## Projects and workspaces
 

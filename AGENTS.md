@@ -35,7 +35,8 @@ running anything that loads them, such as the Electron smoke scripts.
 - `src/interface/desktop`: the app shell.
   - `main` (Electron main process), `preload`, `backend` (Node child process), `renderer`
     (React UI, one `style.css`), `shared` (types shared across the process boundary).
-- `docs/`: design notes and measured performance. Read the relevant file before big changes.
+- `docs/`: internal design notes, indexed in `docs/README.md`. Read the relevant page before big
+  changes.
 
 ## How a request travels
 
@@ -85,6 +86,17 @@ launched with `--daemon`. Changing the wire format means bumping `DAEMON_PROTOCO
 - User-facing errors are full sentences; tests often match them by regex, so do not reword
   existing messages casually.
 
+## Documentation
+
+Most changes need no documentation update; the code can be read.
+
+- `docs/internals/` holds one page per topic: decisions and their reasons, constraints that span
+  components, and traps that are hard to discover from the source. Before adding a paragraph, ask
+  what a maintainer would get wrong without it.
+- Pages describe how things are now. When a decision changes, rewrite or remove the affected text;
+  do not append a history or add numbered decision records.
+- List new pages in `docs/README.md`.
+
 ## Testing notes
 
 - Never touch the real state directory (`~/.local/state/kairo`). Tests and scripts use temp
@@ -114,7 +126,7 @@ launched with `--daemon`. Changing the wire format means bumping `DAEMON_PROTOCO
   command's output in `_meta.terminal_output_delta`, not in `content`). Terminals stay
   PTY-based and fully working; chat is an additional mode.
 - Not built: A2A-shaped tasks for hand-off between agents (`delegated_from` on sessions is the only
-  groundwork), and a background daemon. `docs/acp-a2a-groundwork.md` has the plan and the reasoning.
+  groundwork). `docs/acp-a2a-groundwork.md` has the plan and the reasoning.
 - Reference implementations are checked out read-only under `~/Computer-Science/open-source/`
   (orca, agent-orchestrator, t3code, opencode). Use them for ACP handshake and journaling patterns;
   none of them implements A2A.

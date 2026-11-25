@@ -210,7 +210,7 @@ export class SqliteTerminalSessionStore {
       }
       if ((db.pragma("user_version", { simple: true }) as number) < 11) {
         db.transaction(() => {
-          // The machines this app talks to, and a cache of the workspaces on each (ADR 0006).
+          // The machines this app talks to, and a cache of the workspaces on each (docs/internals/remote-boxes.md).
           // Workspaces name a host through host_id, which is not a foreign key because SQLite
           // cannot add one to an existing table; "local" is always here. A remote daemon runs the
           // same code, so it also gets these tables, unused.
