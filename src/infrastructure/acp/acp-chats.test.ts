@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import type { ChatEvent } from "../../domain/chat.js";
 import { AcpChats } from "./acp-chats.js";
 import { AcpSession } from "./acp-session.js";
 
@@ -306,6 +307,28 @@ test("a chat whose session is gone says so and starts fresh", async () => {
       true,
     );
     assert.equal(saved.at(-1)?.text, "Resumed: no");
+  } finally {
+    chats.close();
+  }
+});
+
+test("a new session is not told its own conversation again on later messages", async () => {
+  const events: ChatEvent[] = [];
+  const { chats, settled } = harness(undefined, {
+    append: (_id, added, agentId) => {
+      for (const event of added) events.push({ ...event, seq: events.length + 1 } as ChatEvent);
+      return { agentId, events: [] };
+    },
+    history: () => events,
+  });
+  try {
+    for (const text of ["one", "two", "three"]) {
+      await chats.send("c1", tmpdir(), "fixture", text);
+      await settled();
+      // The fixture echoes exactly what it was sent, so any history added to it would show.
+      assert.equal(events.at(-1)?.text, `You said: ${text}`);
+    }
+    assert.equal(events.filter((event) => event.kind === "notice").length, 0);
   } finally {
     chats.close();
   }

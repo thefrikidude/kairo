@@ -48,6 +48,8 @@ type Entry = {
   /** The changes to the agent's settings are sent one after another; this is the last of them. */
   applying?: Promise<void>;
   commands?: ChatCommand[];
+  /** The session that has already taken part in this chat, so needs no history. */
+  caughtUp?: AcpSession;
   /** Set when the saved conversation could not be resumed; reported when a message is sent. */
   lostContext?: string;
   live: ChatLive;
@@ -765,15 +767,17 @@ export class AcpChats {
       const name = (id?: string) => (id ? (this.deps.agentName?.(id) ?? id) : "Agent");
       // An agent that did not take part in earlier turns is told what it missed, ahead of the
       // message. If its own conversation could not be picked up it gets all of it.
-      const handoff = this.deps.history
-        ? buildHandoff({
-            events: this.deps.history(chatId),
-            target: agentId,
-            resumed: session.resumed,
-            mark: this.deps.handoffMark?.(chatId, agentId) ?? 0,
-            name,
-          })
-        : undefined;
+      // A session that has already taken part has missed nothing: switching agents replaces it.
+      const handoff =
+        this.deps.history && entry.caughtUp !== session
+          ? buildHandoff({
+              events: this.deps.history(chatId),
+              target: agentId,
+              resumed: session.resumed,
+              mark: this.deps.handoffMark?.(chatId, agentId) ?? 0,
+              name,
+            })
+          : undefined;
       if (handoff) {
         const why =
           entry.lostContext !== undefined
@@ -807,11 +811,10 @@ export class AcpChats {
         } finally {
           // The history counts as delivered once the agent has answered or started working; a
           // message that failed before that is sent with it again next time.
-          if (
-            handoff &&
-            ((reply !== undefined && reply !== "cancelled") || entry.activityAt !== before)
-          )
-            this.deps.saveHandoff?.(chatId, { agentId, ...handoff });
+          if ((reply !== undefined && reply !== "cancelled") || entry.activityAt !== before) {
+            entry.caughtUp = session;
+            if (handoff) this.deps.saveHandoff?.(chatId, { agentId, ...handoff });
+          }
           // Now the conversation exists, so this is the one to resume next time.
           this.deps.saveSession?.(chatId, agentId, session.sessionId);
         }
