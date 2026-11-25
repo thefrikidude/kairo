@@ -1,8 +1,7 @@
 # Orchestrator
 
 An ordinary chat can hand work to child chats. Kairo gives its agent tools through a local `kairo`
-MCP server; the code is in `src/infrastructure/orchestrator`. The design follows t3code's
-`docs/orchestration-v2/orchestrator-mcp-server.md`.
+MCP server; the code is in `src/infrastructure/orchestrator`.
 
 The aim is few interruptions: children run on their own and pull the user in only for a question,
 an approval or a failure.

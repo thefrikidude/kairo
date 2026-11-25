@@ -127,9 +127,8 @@ Most changes need no documentation update; the code can be read.
   PTY-based and fully working; chat is an additional mode.
 - Not built: A2A-shaped tasks for hand-off between agents (`delegated_from` on sessions is the only
   groundwork).
-- Reference implementations are checked out read-only under `~/Computer-Science/open-source/`
-  (orca, agent-orchestrator, t3code, opencode). Use them for ACP handshake and journaling patterns;
-  none of them implements A2A.
+- Reference implementations are checked out read-only under `~/Computer-Science/open-source/`.
+  Use them for ACP handshake and journaling patterns; none of them implements A2A.
 - Git operations shell out to `git` with `GIT_OPTIONAL_LOCKS=0` and literal pathspecs. Keep
   review code read-only so it never refreshes or locks the user's index.
 - macOS is the primary platform (for example, "Open in Cursor" is macOS-only).

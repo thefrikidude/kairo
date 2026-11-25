@@ -23,7 +23,7 @@ body:
     id: context
     attributes:
       label: Context
-      description: How T3 Code or another tool does it, screenshots, alternatives or open questions.
+      description: Screenshots, alternatives or open questions.
 
   - type: textarea
     id: done
