@@ -9,7 +9,7 @@ type Agent = DesktopBootstrap["agents"][number];
 
 /** The panel every Kairo dialog shares; `new-session-dialog` is also a hook for the verify scripts. */
 const panel =
-  "new-session-dialog max-h-[85vh] overflow-auto rounded-xl border border-border bg-background p-[22px]";
+  "new-session-dialog max-h-[85vh] overflow-auto dialog-glass rounded-2xl border p-[22px]";
 const title = "mb-4 text-[17px] font-semibold";
 const actions = "mt-5 flex justify-end gap-2";
 

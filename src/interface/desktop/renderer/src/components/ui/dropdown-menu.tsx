@@ -17,7 +17,7 @@ function DropdownMenuContent({
       <DropdownMenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          "z-[100] min-w-[190px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          "z-[100] min-w-[190px] max-w-[calc(100vw-16px)] overflow-y-auto dropdown-glass rounded-lg p-1 text-popover-foreground data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
           className,
         )}
         {...props}
@@ -33,7 +33,7 @@ function DropdownMenuItem({
   return (
     <DropdownMenuPrimitive.Item
       className={cn(
-        "flex cursor-default select-none items-center rounded-sm px-2.5 py-2 text-sm outline-none data-[highlighted]:bg-accent data-[disabled]:pointer-events-none data-[disabled]:text-muted-foreground",
+        "flex cursor-pointer select-none items-center min-h-7 rounded-sm px-2 py-1 text-sm outline-none data-[highlighted]:bg-accent data-[disabled]:pointer-events-none data-[disabled]:opacity-64",
         className,
       )}
       {...props}
@@ -49,7 +49,7 @@ function DropdownMenuSubTrigger({
   return (
     <DropdownMenuPrimitive.SubTrigger
       className={cn(
-        "flex cursor-default select-none items-center gap-2 rounded-sm px-2.5 py-2 text-sm outline-none data-[highlighted]:bg-accent data-[state=open]:bg-accent",
+        "flex cursor-pointer select-none items-center gap-2 min-h-7 rounded-sm px-2 py-1 text-sm outline-none data-[highlighted]:bg-accent data-[state=open]:bg-accent",
         className,
       )}
       {...props}
@@ -69,7 +69,7 @@ function DropdownMenuSubContent({
       <DropdownMenuPrimitive.SubContent
         sideOffset={6}
         className={cn(
-          "z-[100] min-w-[160px] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          "z-[100] min-w-[160px] dropdown-glass rounded-lg p-1 text-popover-foreground data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
           className,
         )}
         {...props}

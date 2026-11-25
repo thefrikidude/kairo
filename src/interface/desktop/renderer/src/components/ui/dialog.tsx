@@ -11,7 +11,7 @@ function DialogOverlay({
   return (
     <DialogPrimitive.Overlay
       className={cn(
-        "fixed inset-0 z-50 bg-[var(--backdrop)] backdrop-blur-[3px] data-[state=open]:animate-in data-[state=open]:fade-in-0",
+        "fixed inset-0 z-50 bg-[var(--backdrop)] backdrop-blur-[4px] data-[state=open]:animate-in data-[state=open]:fade-in-0",
         className,
       )}
       {...props}

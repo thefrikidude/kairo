@@ -175,7 +175,7 @@ export function AgentStatusMenu({
             role="dialog"
             aria-label="Agent status"
             style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-            className="fixed top-[50px] right-3 z-[70] flex h-[min(480px,calc(100vh-72px))] w-[392px] flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-[0_12px_40px_rgb(0_0_0/0.45)]"
+            className="fixed top-[50px] right-3 z-[70] flex h-[min(480px,calc(100vh-72px))] w-[392px] flex-col overflow-hidden rounded-2xl dropdown-glass text-popover-foreground"
           >
             <div className="relative shrink-0 px-2.5 pt-2.5">
               <Search

@@ -19,16 +19,18 @@ function Switch({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border p-0 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40",
-        checked ? "border-primary bg-primary" : "border-border bg-muted",
+        "relative inline-flex h-[18px] w-[30px] shrink-0 cursor-pointer items-center rounded-full p-[2px] transition-[background-color,box-shadow] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-64",
+        checked ? "bg-primary" : "bg-input",
         className,
       )}
       {...props}
     >
       <span
         className={cn(
-          "pointer-events-none block size-4 rounded-full transition-transform",
-          checked ? "translate-x-5.5 bg-primary-foreground" : "translate-x-1 bg-muted-foreground",
+          "pointer-events-none block size-[14px] rounded-full shadow-sm/5 transition-transform duration-150",
+          checked
+            ? "translate-x-3 bg-background"
+            : "translate-x-0 bg-background dark:bg-muted-foreground",
         )}
       />
     </button>
