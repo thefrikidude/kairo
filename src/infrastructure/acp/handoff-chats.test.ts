@@ -53,7 +53,9 @@ async function setup() {
     store.close();
     await rm(dir, { recursive: true, force: true });
   };
-  return { say, done, forget };
+  // The agent process goes away, as when Kairo restarts.
+  const restart = () => chats.closeChat(chat.id);
+  return { say, done, forget, restart };
 }
 
 test("a second agent is told the whole conversation, and the first only what it missed", async () => {
@@ -83,11 +85,12 @@ test("a second agent is told the whole conversation, and the first only what it 
 });
 
 test("an agent whose conversation is gone gets the whole history again", async () => {
-  const { say, done, forget } = await setup();
+  const { say, done, forget, restart } = await setup();
   try {
     await say("fixture", "first");
     await say("fixture", "second");
     forget.on = true;
+    restart();
     const reply = await say("fixture", "third");
     assert.match(reply.reply, /This chat already has a conversation/);
     assert.match(reply.reply, /User: first\nfixture: You said: first\nUser: second/);
