@@ -102,9 +102,9 @@ Most changes need no documentation update; the code can be read.
 - Never touch the real state directory (`~/.local/state/kairo`). Tests and scripts use temp
   directories and `KAIRO_STATE_DIR`.
 - Tests that need Git create a throwaway repo in a temp dir; see `workspace-review.test.ts`.
-- To verify a UI change in the real app, use the `verify-kairo` skill
-  (`.claude/skills/verify-kairo/`). It launches an isolated app with fixture agents and lets you
-  click, read and screenshot it through `scripts/verify/control.mjs`.
+- To verify a UI change in the real app, run `pnpm build && pnpm desktop:build`, then use
+  `scripts/verify/control.mjs` (run it with no arguments for the commands). `launch` starts an
+  isolated app with fixture agents that you can click, read and screenshot; end with `cleanup`.
 - `node scripts/verify/daemon-e2e.mjs` runs the daemon scenarios in the real app (daemon killed, quit
   and reopen, other-build replacement, idle stop) on fixture agents. Needs `pnpm build && pnpm desktop:build`.
 - In zsh, call the harness through a function, not a variable:
