@@ -53,12 +53,13 @@ The first start can take a minute or two while the adapter is fetched with `npx`
 
 ## Delegating to tasks
 
-This is **off by default**, because agents such as Claude already split work on their own. Start Kairo with `KAIRO_ORCHESTRATOR=1` (for example `KAIRO_ORCHESTRATOR=1 pnpm desktop:dev`) and every chat's agent is given a small local tool server, named `kairo`, so it can hand work to other chats:
+This is **off by default**, because agents such as Claude already split work on their own. Switch on **Agent orchestration** in Settings → General (or start Kairo with `KAIRO_ORCHESTRATOR=1`) and every chat's agent is given a small local tool server, named `kairo`, so it can hand work to other chats:
 
 | Tool                        | What it does                                                                                                                    |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `delegate_task`             | Starts a task in a new chat. Options include role, agent, model, effort, permissions, wait or async, a timeout and a retry key. |
 | `task_status`               | Reports a task's status and summary, and can wait for it.                                                                       |
+| `task_send`                 | Sends a follow-up to a task, or interrupts it with a new instruction.                                                           |
 | `task_cancel`               | Stops a task, or drops it while it is still queued.                                                                             |
 | `orchestrator_capabilities` | Lists the agents that can take tasks and the limits.                                                                            |
 | `ask_user`                  | Asks you a question in the chat and waits for the answer.                                                                       |

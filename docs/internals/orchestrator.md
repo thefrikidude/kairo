@@ -9,7 +9,11 @@ an approval or a failure.
 
 ## Switching it on
 
-It is off by default. Start Kairo with `KAIRO_ORCHESTRATOR=1` to give agents the tool server.
+It is off by default. **Agent orchestration** in Settings → General saves the choice;
+`KAIRO_ORCHESTRATOR=1` applies only while nothing is saved. An agent process receives its tool
+servers when it starts, so a change takes effect when a chat next reconnects, on its next message.
+A chat with background commands still running reconnects only after they end, because reconnecting
+would kill them.
 
 ## Tool server
 
@@ -36,7 +40,8 @@ It is off by default. Start Kairo with `KAIRO_ORCHESTRATOR=1` to give agents the
 
 - Only the user can answer a child's approval request. It shows as a card in the parent chat, and a
   waiting call returns early so the parent agent can say so.
-- A finished task is not pushed to the parent's agent. It adds a notice to the parent chat and
-  updates the task card; the agent learns of it when it calls `task_status`.
+- A parent that is not waiting is woken when a child finishes or needs approval. The wake waits
+  until the parent is idle, combines updates that arrived meanwhile, skips ones the parent already
+  read, and adds no user message to the chat.
 - Tasks still running when the backend restarts are marked interrupted. Quitting the app does not
   stop them while the daemon stays running.
