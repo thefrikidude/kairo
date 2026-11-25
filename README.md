@@ -53,19 +53,20 @@ The first start can take a minute or two while the adapter is fetched with `npx`
 
 ## Delegating to tasks
 
-This is **off by default**, because agents such as Claude already split work on their own. Start Kairo with `KAIRO_ORCHESTRATOR=1` (for example `KAIRO_ORCHESTRATOR=1 pnpm desktop:dev`) and every chat's agent is given a small local tool server, named `kairo`, so it can hand work to other chats:
+This is **off by default**, because agents such as Claude already split work on their own. Switch on **Agent orchestration** in Settings → General (or start Kairo with `KAIRO_ORCHESTRATOR=1`) and every chat's agent is given a small local tool server, named `kairo`, so it can hand work to other chats:
 
 | Tool                        | What it does                                                                                                                    |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `delegate_task`             | Starts a task in a new chat. Options include role, agent, model, effort, permissions, wait or async, a timeout and a retry key. |
 | `task_status`               | Reports a task's status and summary, and can wait for it.                                                                       |
+| `task_send`                 | Sends a follow-up to a task, or interrupts it with a new instruction.                                                           |
 | `task_cancel`               | Stops a task, or drops it while it is still queued.                                                                             |
 | `orchestrator_capabilities` | Lists the agents that can take tasks and the limits.                                                                            |
 | `ask_user`                  | Asks you a question in the chat and waits for the answer.                                                                       |
 
 Inside a Git project each task gets its own worktree on a new branch from the chat's branch, so parallel tasks cannot overwrite each other; elsewhere a task works in the chat's folder. Tasks appear nested under their chat in the sidebar and as cards in the chat. A task that needs approval shows **Needs you** with the agent's options on the card, and a wait ends early when that happens, so the agent can tell you. At most four tasks run at once and the rest queue. A task's own chat gets no tools, so tasks cannot start more tasks.
 
-Each agent session gets its own token for the tool server, which only listens on the loopback interface and stops working when that session ends. Merging a task's branch back is up to you. Today only Claude can take tasks, and agents and tasks stop when Kairo quits; tasks still running then are marked interrupted on the next start. The design and its limits are in [the orchestrator notes](docs/orchestrator-slice-1.md).
+Each agent session gets its own token for the tool server, which only listens on the loopback interface and stops working when that session ends. Merging a task's branch back is up to you. Claude and Codex can take tasks. Tasks still running when Kairo's background process restarts are marked interrupted. The design is described in [the orchestrator notes](docs/internals/orchestrator.md).
 
 ## Projects and workspaces
 
@@ -127,7 +128,7 @@ pnpm desktop:build
 node scripts/verify/daemon-e2e.mjs
 ```
 
-Set `KAIRO_ACP_AGENT` to a JSON array such as `["node","dist/infrastructure/acp/fixture-agent.js"]` to chat with a small fixture agent instead of the real adapter; the chat and delegation tests use it, so they need no agent or provider usage. `scripts/verify/control.mjs` launches an isolated app with fixture agents so a change can be driven and screenshotted like a user would (see `.claude/skills/verify-kairo`).
+Set `KAIRO_ACP_AGENT` to a JSON array such as `["node","dist/infrastructure/acp/fixture-agent.js"]` to chat with a small fixture agent instead of the real adapter; the chat and delegation tests use it, so they need no agent or provider usage. `scripts/verify/control.mjs` launches an isolated app with fixture agents so a change can be driven and screenshotted like a user would.
 
 An additional **opt-in, experimental** smoke exercises installed, authenticated Codex and OpenCode:
 

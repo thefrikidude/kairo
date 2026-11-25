@@ -5,6 +5,7 @@
  */
 import { Readable, Writable } from "node:stream";
 import {
+  type McpServer,
   PROTOCOL_VERSION,
   RequestError,
   agent,
@@ -44,15 +45,19 @@ const configOptions = () => [
   },
 ];
 
+function useToolServers(servers: McpServer[]): void {
+  toolServers = servers.map((server) => server.name);
+  const first = servers[0];
+  toolServer = first && "url" in first ? first : undefined;
+}
+
 agent({ name: "kairo-fixture-agent" })
   .onRequest(methods.agent.initialize, () => ({
     protocolVersion: PROTOCOL_VERSION,
     agentCapabilities: { sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true } },
   }))
   .onRequest(methods.agent.session.new, async ({ client, params }) => {
-    toolServers = params.mcpServers.map((server) => server.name);
-    const first = params.mcpServers[0];
-    toolServer = first && "url" in first ? first : undefined;
+    useToolServers(params.mcpServers);
     const sessionId = `fixture-${++counter}`;
     // Sent just after the session exists, as real agents do.
     setTimeout(() => {
@@ -73,6 +78,7 @@ agent({ name: "kairo-fixture-agent" })
     // Ids starting with "gone-" model a conversation the agent no longer has.
     if (params.sessionId.startsWith("gone-")) throw new RequestError(-32002, "Session not found.");
     resumedIds.add(params.sessionId);
+    useToolServers(params.mcpServers ?? []);
     return { configOptions: configOptions() };
   })
   .onRequest(methods.agent.session.setConfigOption, ({ params }) => {

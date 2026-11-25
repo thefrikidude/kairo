@@ -210,7 +210,7 @@ export class SqliteTerminalSessionStore {
       }
       if ((db.pragma("user_version", { simple: true }) as number) < 11) {
         db.transaction(() => {
-          // The machines this app talks to, and a cache of the workspaces on each (ADR 0006).
+          // The machines this app talks to, and a cache of the workspaces on each (docs/internals/remote-boxes.md).
           // Workspaces name a host through host_id, which is not a foreign key because SQLite
           // cannot add one to an existing table; "local" is always here. A remote daemon runs the
           // same code, so it also gets these tables, unused.
@@ -792,13 +792,24 @@ export class SqliteTerminalSessionStore {
   }
   updateTask(
     id: string,
-    changes: { status?: TaskStatus; summary?: string; finishedAt?: number },
+    changes: { status?: TaskStatus; summary?: string; finishedAt?: number | null },
   ): void {
+    const clearFinished = changes.finishedAt === null;
     this.db
       .prepare(
-        "UPDATE delegated_tasks SET status=COALESCE(?, status), summary=COALESCE(?, summary), finished_at=COALESCE(?, finished_at) WHERE id=?",
+        `UPDATE delegated_tasks
+         SET status=COALESCE(?, status),
+             summary=COALESCE(?, summary),
+             finished_at=CASE WHEN ? THEN NULL ELSE COALESCE(?, finished_at) END
+         WHERE id=?`,
       )
-      .run(changes.status ?? null, changes.summary ?? null, changes.finishedAt ?? null, id);
+      .run(
+        changes.status ?? null,
+        changes.summary ?? null,
+        clearFinished ? 1 : 0,
+        clearFinished ? null : (changes.finishedAt ?? null),
+        id,
+      );
   }
   /** After a restart no agent is running, so nothing unfinished can still be going. */
   interruptTasks(): void {
@@ -999,6 +1010,21 @@ export class SqliteTerminalSessionStore {
       .prepare("SELECT value FROM desktop_state WHERE key='active_session'")
       .get() as { value: string } | undefined;
     return row?.value;
+  }
+  /** Whether the user turned agent orchestration on or off in Settings; undefined if never set. */
+  orchestratorEnabled(): boolean | undefined {
+    const row = this.db
+      .prepare("SELECT value FROM desktop_state WHERE key='orchestrator_enabled'")
+      .get() as { value: string } | undefined;
+    if (!row) return undefined;
+    return row.value === "1";
+  }
+  setOrchestratorEnabled(enabled: boolean): void {
+    this.db
+      .prepare(
+        "INSERT INTO desktop_state(key,value) VALUES ('orchestrator_enabled', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      )
+      .run(enabled ? "1" : "0");
   }
   setActiveSession(id: string | undefined): void {
     if (!id) {

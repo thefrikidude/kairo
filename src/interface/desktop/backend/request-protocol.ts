@@ -3,6 +3,7 @@ import type { DesktopRequest } from "./index.js";
 /** The methods a client may call; anything else is dropped. */
 export const methods = new Set([
   "bootstrap",
+  "settings:orchestrator",
   "sessions:archived",
   "workspace:operation",
   "terminal:list",

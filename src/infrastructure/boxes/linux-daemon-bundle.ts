@@ -1,6 +1,6 @@
 import { DAEMON_PROTOCOL_VERSION } from "../../interface/desktop/backend/daemon/protocol.js";
 
-/** Supported prebuilt Linux daemon targets (see ADR 0001). */
+/** Supported prebuilt Linux daemon targets (see docs/internals/remote-boxes.md). */
 export const SUPPORTED_LINUX_BUNDLE_TARGETS = ["linux-arm64", "linux-x64"] as const;
 export type LinuxBundleTarget = (typeof SUPPORTED_LINUX_BUNDLE_TARGETS)[number];
 

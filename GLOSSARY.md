@@ -7,7 +7,7 @@ Shared terms used across Kairo code, design docs, and UI.
 Kairo's own background Node.js process that owns terminals (`node-pty`), ACP chat sessions, the
 SQLite history journal, Git review/worktree inspection, and installed-agent discovery on the
 machine where it runs. There is one daemon per host (see
-[ADR 0002](docs/adr/0002-one-daemon-per-host.md)).
+[Sandboxed boxes](docs/internals/remote-boxes.md#one-daemon-per-host)).
 
 ## Host
 

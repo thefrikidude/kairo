@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Control CLI for verifying the real Kairo app the way a user would. See
-// .claude/skills/verify-kairo/SKILL.md for the workflow. Usage: node scripts/verify/control.mjs <command>
+// AGENTS.md for the workflow. Usage: node scripts/verify/control.mjs <command>
 //
 // Every run uses a throwaway state directory, a throwaway Git project and fixture agents, so it
 // never reads or writes the user's real data in ~/.local/state/kairo.

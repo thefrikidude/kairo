@@ -35,7 +35,8 @@ running anything that loads them, such as the Electron smoke scripts.
 - `src/interface/desktop`: the app shell.
   - `main` (Electron main process), `preload`, `backend` (Node child process), `renderer`
     (React UI, one `style.css`), `shared` (types shared across the process boundary).
-- `docs/`: design notes and measured performance. Read the relevant file before big changes.
+- `docs/`: internal design notes, indexed in `docs/README.md`. Read the relevant page before big
+  changes.
 
 ## How a request travels
 
@@ -65,9 +66,9 @@ launched with `--daemon`. Changing the wire format means bumping `DAEMON_PROTOCO
   items only, never streamed deltas. ACP has no replay cursor, so this journal is the source of truth.
 - `localStorage` is for UI-only preferences (theme, widths, collapsed sections). Anything the
   backend or a future daemon needs goes in SQLite.
-- The `kairo` MCP tool server (`src/infrastructure/orchestrator`) is only given to agents when
-  `KAIRO_ORCHESTRATOR=1`; its tests switch it on directly. Task cards and nesting show only when a
-  chat has tasks.
+- The `kairo` MCP tool server (`src/infrastructure/orchestrator`) is off unless switched on in
+  Settings or by `KAIRO_ORCHESTRATOR=1`; its tests switch it on directly. Task cards and nesting
+  show only when a chat has tasks.
 - Schema changes are numbered migrations tracked by `PRAGMA user_version` in
   `sqlite-terminal-session-store.ts`. Add a migration instead of an ad hoc `ALTER TABLE` check, and
   add a test that opens a legacy database.
@@ -85,14 +86,25 @@ launched with `--daemon`. Changing the wire format means bumping `DAEMON_PROTOCO
 - User-facing errors are full sentences; tests often match them by regex, so do not reword
   existing messages casually.
 
+## Documentation
+
+Most changes need no documentation update; the code can be read.
+
+- `docs/internals/` holds one page per topic: decisions and their reasons, constraints that span
+  components, and traps that are hard to discover from the source. Before adding a paragraph, ask
+  what a maintainer would get wrong without it.
+- Pages describe how things are now. When a decision changes, rewrite or remove the affected text;
+  do not append a history or add numbered decision records.
+- List new pages in `docs/README.md`.
+
 ## Testing notes
 
 - Never touch the real state directory (`~/.local/state/kairo`). Tests and scripts use temp
   directories and `KAIRO_STATE_DIR`.
 - Tests that need Git create a throwaway repo in a temp dir; see `workspace-review.test.ts`.
-- To verify a UI change in the real app, use the `verify-kairo` skill
-  (`.claude/skills/verify-kairo/`). It launches an isolated app with fixture agents and lets you
-  click, read and screenshot it through `scripts/verify/control.mjs`.
+- To verify a UI change in the real app, run `pnpm build && pnpm desktop:build`, then use
+  `scripts/verify/control.mjs` (run it with no arguments for the commands). `launch` starts an
+  isolated app with fixture agents that you can click, read and screenshot; end with `cleanup`.
 - `node scripts/verify/daemon-e2e.mjs` runs the daemon scenarios in the real app (daemon killed, quit
   and reopen, other-build replacement, idle stop) on fixture agents. Needs `pnpm build && pnpm desktop:build`.
 - In zsh, call the harness through a function, not a variable:
@@ -114,7 +126,7 @@ launched with `--daemon`. Changing the wire format means bumping `DAEMON_PROTOCO
   command's output in `_meta.terminal_output_delta`, not in `content`). Terminals stay
   PTY-based and fully working; chat is an additional mode.
 - Not built: A2A-shaped tasks for hand-off between agents (`delegated_from` on sessions is the only
-  groundwork), and a background daemon. `docs/acp-a2a-groundwork.md` has the plan and the reasoning.
+  groundwork).
 - Reference implementations are checked out read-only under `~/Computer-Science/open-source/`
   (orca, agent-orchestrator, t3code, opencode). Use them for ACP handshake and journaling patterns;
   none of them implements A2A.

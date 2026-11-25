@@ -74,8 +74,11 @@ export type TerminalDesktopBootstrap = {
   activeWorkspaceId?: string;
   sessionErrors: Record<string, string>;
   sessionNotices: Record<string, string>;
+  /** Whether chat agents are given Kairo's orchestration tools to delegate child tasks. */
+  orchestratorEnabled: boolean;
 };
 export interface TerminalDesktopApi {
+  setOrchestratorEnabled(enabled: boolean): Promise<TerminalDesktopBootstrap>;
   removeProject(path: string): Promise<TerminalDesktopBootstrap>;
   createChat(agentId?: string): Promise<TerminalDesktopBootstrap>;
   deleteWorkspace(id: string): Promise<TerminalDesktopBootstrap>;

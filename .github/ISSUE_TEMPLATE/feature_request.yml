@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest a feature or an improvement
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what is missing today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: The change you want to see, including any decisions already made.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: How T3 Code or another tool does it, screenshots, alternatives or open questions.
+
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: What has to be true to close this.
+      placeholder: "- [ ] "

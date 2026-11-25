@@ -85,6 +85,11 @@ test("workspace IPC methods cross the JSON protocol, including omitted optional 
       ((await request("workspace:refs", project, undefined)) as { git: boolean }).git,
       false,
     );
+    assert.equal(archived.orchestratorEnabled, false);
+    const enabled = (await request("settings:orchestrator", true)) as TerminalDesktopBootstrap;
+    assert.equal(enabled.orchestratorEnabled, true);
+    const disabled = (await request("settings:orchestrator", false)) as TerminalDesktopBootstrap;
+    assert.equal(disabled.orchestratorEnabled, false);
     await request("shutdown");
     child.stdin.end();
     await exited;

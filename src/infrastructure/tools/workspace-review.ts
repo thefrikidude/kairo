@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { realpath, lstat } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { devNull } from "node:os";
 import { promisify } from "node:util";
@@ -17,6 +17,14 @@ export type WorkspaceReview = {
   unavailable?: string;
 };
 export type ChangedFileReview = { path: string; diff: string; unavailable?: string };
+export type WorkspaceDiffStats = {
+  branch?: string;
+  baseCommit?: string;
+  filesChanged: number;
+  insertions: number;
+  deletions: number;
+  untrackedFiles: number;
+};
 
 export async function gitOutput(
   workspace: string,
@@ -244,6 +252,129 @@ export async function changedFileReview(
     }
     throw error;
   }
+}
+
+/** Counts lines in a small text file (skipping binary/non-regular/large files) for untracked diff stats. */
+async function countTextLines(filePath: string): Promise<number> {
+  try {
+    const metadata = await lstat(filePath);
+    if (!metadata.isFile() || metadata.size === 0 || metadata.size > 1_048_576) return 0;
+    const buffer = await readFile(filePath);
+    if (buffer.includes(0)) return 0;
+    let lines = 0;
+    for (const byte of buffer) if (byte === 10) lines += 1;
+    return buffer[buffer.length - 1] === 10 ? lines : lines + 1;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Read-only Git diff statistics for a workspace (staged, unstaged, untracked, and committed work
+ * since `baseCommit` when provided). Returns undefined outside a Git repository.
+ */
+export async function workspaceDiffStats(
+  workspace: string,
+  baseCommit?: string,
+): Promise<WorkspaceDiffStats | undefined> {
+  let directory: string;
+  let gitRoot: string;
+  try {
+    directory = await realpath(workspace);
+    gitRoot = await realpath((await gitOutput(directory, ["rev-parse", "--show-toplevel"])).trim());
+  } catch {
+    return undefined;
+  }
+  const prefix = relative(gitRoot, directory).split(sep).join("/");
+  const local = (path: string): string | undefined =>
+    !prefix ? path : path.startsWith(`${prefix}/`) ? path.slice(prefix.length + 1) : undefined;
+
+  const validBase = baseCommit && /^[a-f0-9]{40,64}$/i.test(baseCommit) ? baseCommit : undefined;
+  let numstat = "";
+  if (validBase) {
+    numstat = await gitOutput(directory, [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-renames",
+      "--numstat",
+      "-z",
+      validBase,
+      "--",
+      ".",
+    ]);
+  } else {
+    const hasHead = await gitOutput(directory, ["rev-parse", "--verify", "HEAD"]).then(
+      () => true,
+      () => false,
+    );
+    numstat = await gitOutput(directory, [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-renames",
+      "--numstat",
+      "-z",
+      hasHead ? "HEAD" : "--cached",
+      "--",
+      ".",
+    ]).catch(() => "");
+  }
+
+  const files = new Set<string>();
+  let insertions = 0;
+  let deletions = 0;
+  for (const record of numstat.split("\0")) {
+    if (!record) continue;
+    const firstTab = record.indexOf("\t");
+    const secondTab = firstTab >= 0 ? record.indexOf("\t", firstTab + 1) : -1;
+    if (firstTab < 0 || secondTab < 0) continue;
+    const added = record.slice(0, firstTab);
+    const removed = record.slice(firstTab + 1, secondTab);
+    const path = local(record.slice(secondTab + 1));
+    if (!path) continue;
+    files.add(path);
+    if (added !== "-") insertions += Number(added) || 0;
+    if (removed !== "-") deletions += Number(removed) || 0;
+  }
+
+  const statusRecords = (
+    await gitOutput(directory, [
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+      "--ignore-submodules=none",
+      "--",
+      ".",
+    ])
+  ).split("\0");
+  let untrackedFiles = 0;
+  for (let index = 0; index < statusRecords.length; index += 1) {
+    const entry = statusRecords[index];
+    if (!entry) continue;
+    const status = entry.slice(0, 2);
+    const path = local(entry.slice(3));
+    if (/[RC]/.test(status)) index += 1;
+    if (status === "??" && path) {
+      untrackedFiles += 1;
+      files.add(path);
+      insertions += await countTextLines(resolve(directory, path));
+    }
+  }
+
+  const branch = (
+    await gitOutput(directory, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")
+  ).trim();
+
+  return {
+    ...(branch ? { branch } : {}),
+    ...(validBase ? { baseCommit: validBase } : {}),
+    filesChanged: files.size,
+    insertions,
+    deletions,
+    untrackedFiles,
+  };
 }
 
 /** Compatibility path listing used by task evidence, with errors kept visible in desktop review. */

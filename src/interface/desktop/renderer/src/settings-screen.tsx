@@ -13,6 +13,7 @@ import { Button } from "./components/ui/button.js";
 import { Dialog, DialogContent } from "./components/ui/dialog.js";
 import { Input } from "./components/ui/input.js";
 import { NativeSelect } from "./components/ui/native-select.js";
+import { Switch } from "./components/ui/switch.js";
 import { cn } from "./lib/utils.js";
 
 export type ThemeChoice = "system" | "dark" | "light";
@@ -22,7 +23,7 @@ const settingsTabs = [
     id: "general",
     label: "General",
     icon: SlidersHorizontal,
-    keywords: "appearance theme dark light",
+    keywords: "appearance theme dark light orchestration agents delegate tasks subagents",
   },
   { id: "chats", label: "Archived chats", icon: MessageSquare, keywords: "restore recover delete" },
   {
@@ -192,6 +193,19 @@ export function SettingsDialog({
                     <option value="dark">Dark</option>
                     <option value="light">Light</option>
                   </NativeSelect>
+                </SettingRow>
+                <SettingRow
+                  title="Agent orchestration"
+                  description="Let chat agents delegate tasks to child chats in parallel Git worktrees, follow up on them, and report back when tasks finish. Takes effect from each chat's next message."
+                >
+                  <Switch
+                    aria-label="Agent orchestration"
+                    checked={!!state?.orchestratorEnabled}
+                    disabled={pending || !state}
+                    onCheckedChange={(next) =>
+                      void run(() => window.kairo.setOrchestratorEnabled(next))
+                    }
+                  />
                 </SettingRow>
                 <SettingRow
                   title="Agents"

@@ -23,6 +23,7 @@ const api: DesktopApi = {
   cancelPreparation: (id) => invoke("workspace:cancel", id),
   retryPreparation: (id) => invoke("workspace:retry", id),
   bootstrap: (navigationOnly) => invoke("desktop:bootstrap", navigationOnly),
+  setOrchestratorEnabled: (enabled) => invoke("settings:orchestrator", enabled),
   archivedSessions: () => invoke("sessions:archived"),
   preparation: (id) => invoke("workspace:operation", id),
   openWorkspace: () => invoke("workspace:open"),

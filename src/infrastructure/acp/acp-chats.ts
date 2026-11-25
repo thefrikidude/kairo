@@ -36,6 +36,10 @@ export type TurnOutcome = { status: "completed" | "failed" | "cancelled"; error?
 type Entry = {
   session?: AcpSession;
   starting?: Promise<AcpSession>;
+  /** Counts resets, so a start that was given up on cannot take over the entry. */
+  generation: number;
+  /** The session's tool servers changed; reconnect before the next message. */
+  stale?: boolean;
   /** The agent this conversation runs on; switching agents starts a new process. */
   agentId?: string;
   /** The folder the agent runs in, which decides which project commands it offers. */
@@ -277,12 +281,20 @@ export class AcpChats {
   }
 
   /** Saves the user's message and starts the agent's reply in the background. */
-  async send(chatId: string, directory: string, agentId: string, text: string): Promise<void> {
+  async send(
+    chatId: string,
+    directory: string,
+    agentId: string,
+    text: string,
+    options?: { record?: boolean },
+  ): Promise<void> {
     const command = this.deps.command(agentId);
     if (!command) throw new Error("This agent cannot chat in Kairo yet.");
     const entry = this.entry(chatId);
     if (entry.live.busy) throw new Error("The agent is still replying. Stop it or wait.");
-    if (entry.agentId && entry.agentId !== agentId) this.reset(entry, chatId);
+    // Reconnecting would kill background commands, so a stale session waits for those to end.
+    if ((entry.agentId && entry.agentId !== agentId) || (entry.stale && !entry.background?.size))
+      this.reset(entry, chatId);
     this.adopt(entry, agentId);
     entry.live = { busy: true, starting: !entry.session, text: "" };
     entry.stopped = false;
@@ -290,9 +302,19 @@ export class AcpChats {
     entry.action = undefined;
     entry.tools = undefined;
     entry.activityAt = Date.now();
-    this.deps.append(chatId, [{ kind: "user", text }], agentId);
+    if (options?.record !== false) this.deps.append(chatId, [{ kind: "user", text }], agentId);
     this.changed(chatId, true);
     void this.run(chatId, entry, command, directory, agentId, text);
+  }
+
+  /** Settings offered by this agent, from a live session or the last saved probe. */
+  agentConfig(agentId: string): ChatConfigOption[] | undefined {
+    for (const entry of this.entries.values()) {
+      if (entry.agentId !== agentId) continue;
+      const live = entry.session?.config ?? entry.config;
+      if (live?.length) return live;
+    }
+    return this.deps.cachedConfig?.(agentId);
   }
 
   /**
@@ -425,6 +447,7 @@ export class AcpChats {
     // Two copies of the same adapter starting together are both slow, so a chat whose agent is
     // being probed waits for that to finish, which also gives it the agent's list.
     const probing = this.probing.get(agentId);
+    const { generation } = entry;
     (probing
       ? probing.catch(() => {}).then(() => this.ensure(chatId, entry, command, directory, agentId))
       : this.ensure(chatId, entry, command, directory, agentId)
@@ -432,7 +455,7 @@ export class AcpChats {
       () => this.changed(chatId, true),
       () => {
         // Quiet here; sending a message will try again and report what went wrong.
-        entry.starting = undefined;
+        if (entry.generation === generation) entry.starting = undefined;
       },
     );
   }
@@ -491,6 +514,10 @@ export class AcpChats {
     const entry = this.entries.get(chatId);
     if (!entry?.live.busy) return;
     entry.question?.reject(new Error("The user stopped the agent."));
+    if (entry.live.permission) {
+      entry.live = { ...entry.live, permission: undefined };
+      this.changed(chatId, true);
+    }
     if (entry.session) await entry.session.cancel();
     else entry.stopped = true;
   }
@@ -499,6 +526,15 @@ export class AcpChats {
     const entry = this.entries.get(chatId);
     if (entry) this.reset(entry, chatId);
     this.entries.delete(chatId);
+  }
+
+  /**
+   * Makes every running agent reconnect before its next message, to pick up changed session tools.
+   * Nothing is closed now: a parent waiting on child tasks must stay connected to be woken.
+   */
+  reconnectOnNextMessage(): void {
+    for (const entry of this.entries.values())
+      if (entry.session || entry.starting) entry.stale = true;
   }
 
   /** Sets the entry's agent. A chat that has picked nothing yet starts with this agent's last picks. */
@@ -515,6 +551,7 @@ export class AcpChats {
     if (!entry) {
       entry = {
         chosen: { ...this.deps.loadState?.(chatId).config },
+        generation: 0,
         live: { busy: false, text: "" },
       };
       this.entries.set(chatId, entry);
@@ -534,6 +571,8 @@ export class AcpChats {
     entry.session?.close();
     entry.session = undefined;
     entry.starting = undefined;
+    entry.generation++;
+    entry.stale = false;
     entry.config = undefined;
     entry.commands = undefined;
   }
@@ -547,6 +586,7 @@ export class AcpChats {
     agentId: string,
   ): Promise<AcpSession> {
     if (entry.session) return Promise.resolve(entry.session);
+    const { generation } = entry;
     entry.starting ??= (async () => {
       const saved = this.deps.loadState?.(chatId);
       const earlier = this.deps.sessionFor
@@ -562,7 +602,7 @@ export class AcpChats {
         await this.deps.tools?.open(chatId),
       );
       // The chat was closed or its agent replaced while this one was starting; nobody will use it.
-      if (this.closed || this.entries.get(chatId) !== entry || entry.starting === undefined) {
+      if (this.closed || this.entries.get(chatId) !== entry || entry.generation !== generation) {
         session.close();
         throw new Error("The chat was closed.");
       }

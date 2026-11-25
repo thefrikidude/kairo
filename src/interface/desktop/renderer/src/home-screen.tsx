@@ -445,10 +445,15 @@ export function HomeScreen({
                     role="listitem"
                     className="flex flex-col gap-2 rounded-2xl border border-border bg-card px-4 py-3"
                   >
-                    <div className="flex items-baseline gap-2">
+                    <div className="flex items-center gap-2">
                       <span className="min-w-0 flex-1 truncate text-sm font-medium">
                         {task.title}
                       </span>
+                      {task.role && (
+                        <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
+                          {task.role}
+                        </span>
+                      )}
                       <span
                         className={cn(
                           "shrink-0 text-xs text-muted-foreground",
@@ -459,6 +464,18 @@ export function HomeScreen({
                       >
                         {taskLabel[task.status]}
                       </span>
+                      {(task.status === "queued" ||
+                        task.status === "running" ||
+                        task.status === "waiting") && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+                          onClick={() => void window.kairo.cancelChat(task.childChatId)}
+                        >
+                          Stop
+                        </Button>
+                      )}
                       {onOpenRecent && (
                         <Button
                           size="sm"
