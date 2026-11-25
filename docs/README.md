@@ -6,5 +6,3 @@ explain. Follow the [documentation rules](../AGENTS.md#documentation) before add
 - [Orchestrator](./internals/orchestrator.md)
 - [Chat tool activity](./internals/chat-tool-activity.md)
 - [Sandboxed boxes](./internals/remote-boxes.md)
-
-[Future ideas](./future-ideas.md) lists wanted but unplanned features.

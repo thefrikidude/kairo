@@ -126,7 +126,7 @@ Most changes need no documentation update; the code can be read.
   command's output in `_meta.terminal_output_delta`, not in `content`). Terminals stay
   PTY-based and fully working; chat is an additional mode.
 - Not built: A2A-shaped tasks for hand-off between agents (`delegated_from` on sessions is the only
-  groundwork). `docs/acp-a2a-groundwork.md` has the plan and the reasoning.
+  groundwork).
 - Reference implementations are checked out read-only under `~/Computer-Science/open-source/`
   (orca, agent-orchestrator, t3code, opencode). Use them for ACP handshake and journaling patterns;
   none of them implements A2A.
