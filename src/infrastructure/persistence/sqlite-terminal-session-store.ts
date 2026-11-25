@@ -1011,6 +1011,21 @@ export class SqliteTerminalSessionStore {
       .get() as { value: string } | undefined;
     return row?.value;
   }
+  /** Whether the user turned agent orchestration on or off in Settings; undefined if never set. */
+  orchestratorEnabled(): boolean | undefined {
+    const row = this.db
+      .prepare("SELECT value FROM desktop_state WHERE key='orchestrator_enabled'")
+      .get() as { value: string } | undefined;
+    if (!row) return undefined;
+    return row.value === "1";
+  }
+  setOrchestratorEnabled(enabled: boolean): void {
+    this.db
+      .prepare(
+        "INSERT INTO desktop_state(key,value) VALUES ('orchestrator_enabled', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      )
+      .run(enabled ? "1" : "0");
+  }
   setActiveSession(id: string | undefined): void {
     if (!id) {
       this.db.prepare("DELETE FROM desktop_state WHERE key='active_session'").run();

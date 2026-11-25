@@ -597,3 +597,21 @@ test("replacing a host's cached workspaces swaps only that host's list", async (
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("agent orchestration setting persists across restarts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-orchestrator-pref-"));
+  const path = join(root, "sessions.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    assert.equal(store.orchestratorEnabled(), undefined);
+    store.setOrchestratorEnabled(true);
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.equal(store.orchestratorEnabled(), true);
+    store.setOrchestratorEnabled(false);
+    assert.equal(store.orchestratorEnabled(), false);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

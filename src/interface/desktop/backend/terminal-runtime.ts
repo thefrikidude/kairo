@@ -164,8 +164,8 @@ export async function createTerminalDesktopRuntime(
       return (await agents.refresh()).map(({ id, name, installed }) => ({ id, name, installed }));
     },
     changed: (id) => emit("chat:changed", id),
-    // Agents can already split work on their own, so Kairo's tool server is opt-in for now.
-    enabled: process.env.KAIRO_ORCHESTRATOR === "1",
+    // Saved preference in Settings wins; otherwise fall back to KAIRO_ORCHESTRATOR=1.
+    enabled: store.orchestratorEnabled() ?? process.env.KAIRO_ORCHESTRATOR === "1",
   });
   const chats: AcpChats =
     options.chats ??
@@ -326,6 +326,7 @@ export async function createTerminalDesktopRuntime(
         : store.activeWorkspaceId(),
       sessionErrors: { ...sessionErrors },
       sessionNotices: { ...sessionNotices },
+      orchestratorEnabled: orchestrator.isEnabled(),
       operations: store.operations().map((operation) => {
         if (!navigationOnly) return operation;
         const { preferences, copiedPaths, output, ...summary } = operation;
@@ -1067,8 +1068,17 @@ export async function createTerminalDesktopRuntime(
         return;
       case "chat:cancel":
         if (typeof first !== "string") throw new Error("Choose a chat.");
+        orchestrator.cancelChild(first);
         await chats.cancel(first);
         return;
+      case "settings:orchestrator":
+        if (typeof first !== "boolean")
+          throw new Error("Choose whether agent orchestration is on or off.");
+        store.setOrchestratorEnabled(first);
+        orchestrator.setEnabled(first);
+        chats.reconnectOnNextMessage();
+        emit("sessions:changed", undefined);
+        return snapshot();
       case "chat:append": {
         if (typeof first !== "string" || !Array.isArray(second))
           throw new Error("Choose a chat and its messages.");

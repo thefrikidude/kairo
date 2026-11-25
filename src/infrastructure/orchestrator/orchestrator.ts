@@ -72,6 +72,7 @@ export class Orchestrator {
   /** Unseen async child updates waiting to wake each parent chat when it is idle. */
   private readonly pendingWakes = new Map<string, Map<string, WakeEvent>>();
   private readonly server: McpServer;
+  private enabled: boolean;
   private closed = false;
 
   constructor(
@@ -98,12 +99,30 @@ export class Orchestrator {
       enabled?: boolean;
     },
   ) {
+    this.enabled = !!deps.enabled;
     this.server = new McpServer(this.tools(), (token) => this.authenticate(token));
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+  }
+
+  /** Cancels a child task when the user stops its chat directly (including queued tasks). */
+  cancelChild(childChatId: string): void {
+    const task = this.deps.store.taskByChild(childChatId);
+    if (!task || finishedStatuses.includes(task.status)) return;
+    this.followUps.delete(task.id);
+    this.steering.delete(task.id);
+    if (task.status === "queued") this.settle(task, "cancelled");
   }
 
   /** The tool server for one chat's agent session, or none for a chat that may not delegate. */
   async open(chatId: string): Promise<AcpMcpServer[]> {
-    if (!this.deps.enabled) return [];
+    if (!this.enabled) return [];
     // Any workspace's chat may orchestrate, but a task's own chat may not (no nested delegation).
     const chat = this.deps.store.workspace(chatId);
     if (!chat || chat.parentChatId) return [];

@@ -288,6 +288,7 @@ function registerIpc(): void {
     return setZoom(1);
   });
   handle("desktop:bootstrap", "bootstrap");
+  handle("settings:orchestrator", "settings:orchestrator");
   handle("sessions:archived", "sessions:archived");
   handle("workspace:operation", "workspace:operation");
   handle("terminal:list", "terminal:list");

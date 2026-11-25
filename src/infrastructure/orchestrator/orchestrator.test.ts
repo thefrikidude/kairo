@@ -56,6 +56,8 @@ async function setup(maxChildren?: number) {
   const chats: AcpChats = new AcpChats({
     append: (id, events, agentId) => store.appendChat(id, events, agentId),
     loadState: (id) => store.chatAgentState(id),
+    saveSession: (id, agentId, sessionId) => store.saveChatAgentSession(id, agentId, sessionId),
+    sessionFor: (id, agentId) => store.chatAgentSession(id, agentId),
     cachedConfig: (agentId) => store.agentConfig(agentId),
     changed: (id) => orchestrator.onChange(id),
     command: (agentId) => (agentId === "fixture" || agentId === "missing" ? fixture : undefined),
@@ -790,6 +792,103 @@ test("orchestrator_capabilities exposes current models, efforts, and search, and
     });
     const childId = store.task(delegated.taskId)!.childChatId;
     assert.equal(store.chatAgentState(childId).config.reasoning_effort, "high");
+  } finally {
+    await done();
+  }
+});
+
+test("toggling orchestration live reconnects chats with or without the kairo tool server", async () => {
+  const { chats, orchestrator, store, parent, done } = await setup();
+  try {
+    orchestrator.setEnabled(false);
+    await chats.send(parent.id, parent.directory, "fixture", "tools?");
+    while (chats.live(parent.id)) await sleep(10);
+    assert.match(store.chatThread(parent.id).events.at(-1)!.text, /Tools: none/);
+
+    // Turning orchestration on gives the next turn the kairo server.
+    orchestrator.setEnabled(true);
+    chats.reconnectOnNextMessage();
+    await chats.send(parent.id, parent.directory, "fixture", "tools?");
+    while (chats.live(parent.id)) await sleep(10);
+    assert.match(store.chatThread(parent.id).events.at(-1)!.text, /Tools: kairo/);
+
+    // The reconnect picked the same conversation up rather than starting a new one.
+    await chats.send(parent.id, parent.directory, "fixture", "resumed?");
+    while (chats.live(parent.id)) await sleep(10);
+    assert.match(store.chatThread(parent.id).events.at(-1)!.text, /Resumed: yes/);
+
+    // Turning it back off removes the tool server on the next turn.
+    orchestrator.setEnabled(false);
+    chats.reconnectOnNextMessage();
+    await chats.send(parent.id, parent.directory, "fixture", "tools?");
+    while (chats.live(parent.id)) await sleep(10);
+    assert.match(store.chatThread(parent.id).events.at(-1)!.text, /Tools: none/);
+  } finally {
+    await done();
+  }
+});
+
+test("a chat that is replying when orchestration is toggled reconnects afterwards", async () => {
+  const { chats, orchestrator, store, parent, done } = await setup();
+  try {
+    orchestrator.setEnabled(false);
+    await chats.send(parent.id, parent.directory, "fixture", "slow one");
+    orchestrator.setEnabled(true);
+    chats.reconnectOnNextMessage();
+    while (chats.live(parent.id)) await sleep(10);
+    await chats.send(parent.id, parent.directory, "fixture", "tools?");
+    while (chats.live(parent.id)) await sleep(10);
+    assert.match(store.chatThread(parent.id).events.at(-1)!.text, /Tools: kairo/);
+  } finally {
+    await done();
+  }
+});
+
+test("a message sent while a stale agent is still starting gets the new tools", async () => {
+  const { chats, orchestrator, store, parent, done } = await setup();
+  try {
+    orchestrator.setEnabled(false);
+    chats.prepare(parent.id, parent.directory, "fixture");
+    orchestrator.setEnabled(true);
+    chats.reconnectOnNextMessage();
+    await chats.send(parent.id, parent.directory, "fixture", "tools?");
+    while (chats.live(parent.id)) await sleep(10);
+    assert.match(store.chatThread(parent.id).events.at(-1)!.text, /Tools: kairo/);
+  } finally {
+    await done();
+  }
+});
+
+test("toggling orchestration does not drop an idle parent's wake-up", async () => {
+  const { chats, store, parent, done } = await setup();
+  try {
+    await chats.send(
+      parent.id,
+      parent.directory,
+      "fixture",
+      'call delegate_task {"task":"slow one"}',
+    );
+    while (chats.live(parent.id)) await sleep(10);
+    const before = store.chatThread(parent.id).events.length;
+    chats.reconnectOnNextMessage();
+    for (let i = 0; i < 500 && store.chatThread(parent.id).events.length === before; i++)
+      await sleep(10);
+    assert.ok(store.chatThread(parent.id).events.length > before);
+  } finally {
+    await done();
+  }
+});
+
+test("cancelChild stops a queued task directly when cancelled from the UI", async () => {
+  const { call, orchestrator, store, done } = await setup(1);
+  try {
+    const running = await call("delegate_task", { task: "slow one" });
+    const queued = await call("delegate_task", { task: "later" });
+    const queuedChildId = store.task(queued.taskId)!.childChatId;
+    assert.equal(store.task(queued.taskId)?.status, "queued");
+    orchestrator.cancelChild(queuedChildId);
+    assert.equal(store.task(queued.taskId)?.status, "cancelled");
+    await call("task_cancel", { taskId: running.taskId });
   } finally {
     await done();
   }
