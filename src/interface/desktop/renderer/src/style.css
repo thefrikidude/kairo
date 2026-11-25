@@ -1,30 +1,51 @@
-/* Shared semantic palette: components have the same layout in both themes. */
+/* Shared semantic palette: components have the same layout in both themes. Dark is the base;
+   light overrides it. */
 :root {
   color-scheme: dark;
-  /* Colours follow T3 Code's default theme: a true-black canvas with slightly raised panels,
-     hairline white borders and a blue primary. */
+  /* A true-black canvas and sidebar; raised panels are neutral-950 lifted 3% toward white. */
   --bg: #000;
-  --sidebar: #111;
-  --surface: #111;
-  --hover: #1a1a1a;
-  --text: #f5f5f5;
-  --muted: #a3a3a3;
+  --sidebar: #000;
+  --surface: color-mix(in srgb, oklch(14.5% 0 0) 97%, #fff);
+  --popover: var(--surface);
+  /* A user turn sits a step above the composer. */
+  --message: color-mix(in srgb, oklch(14.5% 0 0) 92%, #fff);
+  /* Hover and pressed fills (T3's accent), and quieter muted/secondary fills. */
+  --hover: rgb(255 255 255 / 4%);
+  --muted-bg: rgb(255 255 255 / 3%);
+  --sidebar-row-hover: rgb(255 255 255 / 8%);
+  --sidebar-row-selected: rgb(255 255 255 / 7%);
+  /* Navigation inside a panel, such as Settings, sits on a raised surface rather than black. */
+  --panel-nav: var(--surface);
+  --panel-nav-selected: var(--hover);
+  --text: #f5f5f5; /* neutral-100; hex because xterm reads it */
+  --muted: oklch(70.8% 0 0);
   --line: rgb(255 255 255 / 8%);
-  --strong: #4561ee;
+  --input: rgb(255 255 255 / 11%);
+  /* Text fields and selects sit on a faint tint of the input border. */
+  --field: color-mix(in srgb, var(--input) 32%, transparent);
+  --strong: oklch(0.571 0.21 264);
   --on-strong: #fff;
-  --positive: #34d399;
-  --positive-bg: #0f2a21;
-  --negative: #f87171;
-  --negative-bg: #2a1414;
-  --warning: #fbbf24;
-  --warning-bg: #2b2108;
-  --focus: #a3a3a3;
-  --backdrop: #000a;
-  font:
-    14px/1.5 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    sans-serif;
+  --positive: oklch(76.5% 0.177 163.223);
+  --positive-bg: color-mix(in srgb, oklch(69.6% 0.17 162.48) 16%, transparent);
+  --negative: oklch(70.4% 0.191 22.216);
+  --negative-bg: color-mix(in srgb, oklch(63.7% 0.237 25.331) 16%, transparent);
+  --warning: oklch(82.8% 0.189 84.429);
+  --warning-bg: color-mix(in srgb, oklch(76.9% 0.188 70.08) 16%, transparent);
+  --focus: var(--strong);
+  --backdrop: color-mix(in srgb, var(--bg) 64%, transparent);
+  --scrollbar-thumb: rgb(255 255 255 / 36%);
+  --scrollbar-thumb-hover: rgb(255 255 255 / 45%);
+  /* Popovers and menus: a soft drop that reads on black. */
+  --popover-shadow: 0 18px 44px -18px rgb(0 0 0 / 80%);
+  --dialog-shadow: inset 0 1px rgb(255 255 255 / 4%), 0 24px 72px -20px rgb(0 0 0 / 90%);
+  --dialog-border: rgb(255 255 255 / 8%);
+  --composer-outline: rgb(255 255 255 / 5%);
+  --composer-shadow: inset 0 1px rgb(255 255 255 / 3%);
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono:
+    ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  font: 14px/1.5 var(--font-sans);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   color: var(--text);
@@ -32,23 +53,38 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #fcfcfc;
-  --sidebar: #fafafa;
-  --surface: #ffffff;
-  --hover: #f4f4f5;
-  --text: #18181b;
-  --muted: #71717a;
-  --line: #e4e4e7;
-  --strong: #2f40d2;
+  --bg: #fcfcfc; /* zinc-25; hex because xterm reads it */
+  --sidebar: oklch(98.5% 0 0);
+  --surface: #fff;
+  --popover: #fff;
+  --message: color-mix(in srgb, oklch(92% 0.004 286.32) 55%, oklch(96.7% 0.001 286.375));
+  --hover: oklch(96.7% 0.001 286.375);
+  --muted-bg: oklch(98.5% 0 0);
+  --sidebar-row-hover: oklch(99.2% 0 0);
+  --sidebar-row-selected: #fff;
+  --panel-nav: var(--sidebar);
+  --panel-nav-selected: #fff;
+  --text: #18181b; /* zinc-900 */
+  --muted: oklch(55.2% 0.016 285.938);
+  --line: oklch(92% 0.004 286.32);
+  --input: oklch(87.1% 0.006 286.286);
+  --field: var(--bg);
+  --strong: oklch(0.488 0.217 264);
   --on-strong: #fff;
-  --positive: #25613c;
-  --positive-bg: #e6f4eb;
-  --negative: #963e38;
-  --negative-bg: #fcece9;
-  --warning: #785619;
-  --warning-bg: #fff5de;
-  --focus: #707070;
-  --backdrop: #0004;
+  --positive: oklch(50.8% 0.118 165.612);
+  --positive-bg: color-mix(in srgb, oklch(69.6% 0.17 162.48) 8%, transparent);
+  --negative: oklch(50.5% 0.213 27.518);
+  --negative-bg: color-mix(in srgb, oklch(63.7% 0.237 25.331) 8%, transparent);
+  --warning: oklch(55.5% 0.163 48.998);
+  --warning-bg: color-mix(in srgb, oklch(76.9% 0.188 70.08) 8%, transparent);
+  --backdrop: color-mix(in srgb, var(--bg) 60%, transparent);
+  --scrollbar-thumb: rgb(217 217 217);
+  --scrollbar-thumb-hover: rgb(191 191 191);
+  --popover-shadow: 0 16px 40px -18px rgb(0 0 0 / 55%);
+  --dialog-shadow: 0 24px 64px -24px rgb(0 0 0 / 65%);
+  --dialog-border: color-mix(in srgb, var(--text) 10%, transparent);
+  --composer-outline: rgb(0 0 0 / 8%);
+  --composer-shadow: 0 1px 2px rgb(0 0 0 / 5%);
 }
 * {
   box-sizing: border-box;
@@ -94,8 +130,12 @@ textarea:focus {
 }
 button:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  /* A half-strength ring that stays inside the control. */
+  outline: 2px solid color-mix(in srgb, var(--focus) 50%, transparent);
+  outline-offset: -2px;
+}
+.settings-nav {
+  background: var(--panel-nav);
 }
 button svg {
   flex: none;
@@ -180,7 +220,7 @@ button svg {
   min-height: 36px;
   border: 3px solid transparent;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--muted) 30%, transparent);
+  background: var(--scrollbar-thumb);
   background-clip: padding-box;
 }
 .sidebar::-webkit-scrollbar-thumb:hover,
@@ -190,7 +230,7 @@ button svg {
 .diff-scroll::-webkit-scrollbar-thumb:hover,
 [role="log"]::-webkit-scrollbar-thumb:hover,
 [role="listbox"]::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  background: var(--scrollbar-thumb-hover);
   background-clip: padding-box;
 }
 .sidebar,
@@ -230,7 +270,7 @@ button svg {
   width: 100%;
   padding: 9px 10px;
   text-align: left;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .new-chat:hover,
 .open-project-button:hover,
@@ -238,6 +278,9 @@ button svg {
 .session:hover,
 .icon-button:hover {
   background: var(--hover);
+}
+.sidebar :is(.new-chat, .open-project-button, .settings-link, .session, .icon-button):hover {
+  background: var(--sidebar-row-hover);
 }
 .open-project-button {
   color: var(--muted);
@@ -262,7 +305,7 @@ button svg {
   display: flex;
   align-items: center;
   min-width: 0;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .project-heading {
   display: flex;
@@ -273,11 +316,11 @@ button svg {
   padding: 5px 10px;
   color: var(--muted);
   text-align: left;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .project-heading:hover {
   color: var(--text);
-  background: var(--hover);
+  background: var(--sidebar-row-hover);
 }
 .project-heading svg {
   width: 15px;
@@ -301,7 +344,7 @@ button svg {
   flex: 1;
   padding: 7px 68px 7px 34px;
   text-align: left;
-  border-radius: 7px;
+  border-radius: 8px;
   min-width: 0;
   font-size: 12px;
 }
@@ -311,7 +354,7 @@ button svg {
   align-items: center;
   flex: none;
   min-width: 0;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 /* Tasks an orchestrator started: a line down from the parent's name with a tick to each task. */
 .task-tree {
@@ -341,15 +384,17 @@ button svg {
   width: 14px;
   height: 1px;
 }
-.session-row:hover,
+.session-row:hover {
+  background: var(--sidebar-row-hover);
+}
 .session-row.selected {
-  background: var(--hover);
+  background: var(--sidebar-row-selected);
 }
 .session-row .session {
   background: transparent;
 }
 .session.selected {
-  background: var(--hover);
+  background: var(--sidebar-row-selected);
 }
 .session span {
   overflow: hidden;
@@ -444,7 +489,8 @@ button svg {
 .composer {
   position: relative;
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--composer-outline);
+  box-shadow: var(--composer-shadow);
   border-radius: 16px;
   padding: 11px 13px 8px;
   transition:
@@ -571,7 +617,7 @@ button svg {
     right: 0;
     width: min(420px, 70vw);
     z-index: 5;
-    box-shadow: -10px 0 30px #0002;
+    box-shadow: var(--popover-shadow);
   }
   .topbar {
     padding-inline: 12px;
@@ -680,10 +726,10 @@ button svg {
   background: var(--hover);
 }
 .file-search {
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid var(--input);
+  background: var(--field);
   color: var(--text);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 8px 10px;
   min-width: 0;
 }
@@ -798,39 +844,76 @@ button svg {
   flex: none;
   min-width: 18px;
 }
+/* Code colours: the pierre-dark palette, and in light pierre-light darkened until it reads on
+   light code surfaces. */
 .hljs-keyword,
 .hljs-selector-tag,
 .hljs-literal {
-  color: #bd9df7;
+  color: #ff678d;
 }
 .hljs-string,
 .hljs-attr,
 .hljs-addition {
-  color: var(--positive);
+  color: #5ecc71;
 }
 .hljs-number,
-.hljs-type,
 .hljs-built_in {
-  color: var(--warning);
+  color: #68cdf2;
+}
+.hljs-type {
+  color: #d568ea;
 }
 .hljs-comment,
 .hljs-quote {
-  color: var(--muted);
+  color: #737373;
 }
 .hljs-title,
+.hljs-title.function_ {
+  color: #9d6afb;
+}
 .hljs-tag,
 .hljs-name {
-  color: #83b8ee;
+  color: #ff855e;
+}
+.hljs-variable,
+.hljs-params {
+  color: #ffab16;
+}
+.hljs-deletion {
+  color: var(--negative);
 }
 :root[data-theme="light"] .hljs-keyword,
 :root[data-theme="light"] .hljs-selector-tag,
 :root[data-theme="light"] .hljs-literal {
-  color: #7136a6;
+  color: #b12251;
+}
+:root[data-theme="light"] .hljs-string,
+:root[data-theme="light"] .hljs-attr,
+:root[data-theme="light"] .hljs-addition {
+  color: #106a2b;
+}
+:root[data-theme="light"] .hljs-number,
+:root[data-theme="light"] .hljs-built_in {
+  color: #0b5267;
+}
+:root[data-theme="light"] .hljs-type {
+  color: #912ba7;
+}
+:root[data-theme="light"] .hljs-comment,
+:root[data-theme="light"] .hljs-quote {
+  color: #5c5c5c;
 }
 :root[data-theme="light"] .hljs-title,
+:root[data-theme="light"] .hljs-title.function_ {
+  color: #693acf;
+}
 :root[data-theme="light"] .hljs-tag,
 :root[data-theme="light"] .hljs-name {
-  color: #24689c;
+  color: #a43d23;
+}
+:root[data-theme="light"] .hljs-variable,
+:root[data-theme="light"] .hljs-params {
+  color: #7e540e;
 }
 .virtual-rows {
   flex: 1;
@@ -872,7 +955,7 @@ button svg {
   max-height: calc(100vh - 48px);
   padding: 0;
   border: 0;
-  border-radius: 13px;
+  border-radius: 16px;
   background: transparent;
   color: var(--text);
   overflow: auto;
@@ -945,9 +1028,9 @@ body.pane-resizing {
 }
 .new-session-dialog input {
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  background: var(--field);
+  border: 1px solid var(--input);
+  border-radius: 8px;
   padding: 8px 10px;
 }
 .new-session-dialog {
@@ -958,9 +1041,11 @@ body.pane-resizing {
   width: min(calc(100vw - 48px), 520px);
 }
 .new-session-dialog {
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 13px;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  backdrop-filter: blur(16px) saturate(1.08);
+  border: 1px solid var(--dialog-border);
+  border-radius: 16px;
+  box-shadow: var(--dialog-shadow);
   padding: 22px;
 }
 .new-session-dialog h2 {
@@ -978,9 +1063,9 @@ body.pane-resizing {
   width: 100%;
   padding: 8px;
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  background: var(--field);
+  border: 1px solid var(--input);
+  border-radius: 8px;
 }
 .modal-actions {
   display: flex;
@@ -1085,10 +1170,10 @@ body.pane-resizing {
 }
 
 .settings-field textarea {
-  background: var(--surface);
+  background: var(--field);
   color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid var(--input);
+  border-radius: 8px;
 }
 
 .modal-host:has(.workspace-palette) {
@@ -1238,7 +1323,7 @@ body.pane-resizing {
   margin-left: auto;
 }
 .review-viewed.is-on {
-  color: var(--success, #3fb950);
+  color: var(--positive);
 }
 .review-hidden {
   flex: none;
@@ -1348,7 +1433,7 @@ body.pane-resizing {
   background: var(--surface);
   color: var(--text);
   font-size: 14px;
-  box-shadow: 0 8px 24px #0004;
+  box-shadow: var(--popover-shadow);
 }
 
 .mac-inset.page-zoomed .topbar,
@@ -1395,7 +1480,7 @@ body.pane-resizing {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
-  box-shadow: 0 8px 24px #0004;
+  box-shadow: var(--popover-shadow);
 }
 
 /* A wide, invisible grab area with a thin line that lights up once the pointer has rested on it. */
@@ -1417,7 +1502,8 @@ body.pane-resizing {
 }
 .sidebar-resize-handle:hover::before,
 .context-resize-handle:hover::before {
-  background: var(--focus);
+  /* The sidebar rail shows the border colour on hover. */
+  background: var(--input);
   transition-delay: 350ms;
 }
 .sidebar-resize-handle:focus-visible,

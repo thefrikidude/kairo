@@ -155,7 +155,7 @@ export function WorkspaceDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && close()}>
       <DialogContent
-        className="w-[min(calc(100vw-48px),480px)] border border-border bg-background"
+        className="w-[min(calc(100vw-48px),480px)] dialog-glass rounded-2xl border"
         aria-labelledby="workspace-create-title"
         aria-describedby={undefined}
       >
@@ -440,7 +440,7 @@ export function ProjectSettings({
   return (
     <ModalFrame labelledBy="project-settings-title" blocked={pending} onDismiss={close}>
       <form
-        className="new-session-dialog max-h-[85vh] overflow-auto rounded-xl border border-border bg-background p-[22px]"
+        className="new-session-dialog max-h-[85vh] overflow-auto dialog-glass rounded-2xl border p-[22px]"
         onSubmit={(e) => {
           e.preventDefault();
           if (!prefs) return;

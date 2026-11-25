@@ -125,7 +125,7 @@ export function SettingsDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent
-        className="settings-dialog flex h-[min(calc(100vh-48px),700px)] w-[min(calc(100vw-48px),1040px)] flex-col overflow-hidden border border-border bg-background"
+        className="settings-dialog flex h-[min(calc(100vh-48px),700px)] w-[min(calc(100vw-48px),1040px)] flex-col overflow-hidden dialog-glass rounded-2xl border"
         aria-labelledby="settings-title"
         aria-describedby={undefined}
       >
@@ -145,7 +145,7 @@ export function SettingsDialog({
         </header>
         <div className="flex min-h-0 flex-1">
           <nav
-            className="flex w-64 shrink-0 flex-col gap-1 overflow-auto border-r border-border p-4"
+            className="settings-nav flex w-64 shrink-0 flex-col gap-1 overflow-auto border-r border-border p-4"
             aria-label="Settings sections"
           >
             <div className="relative mb-3">
@@ -164,7 +164,7 @@ export function SettingsDialog({
                 variant="ghost"
                 className={cn(
                   "h-10 w-full justify-start gap-3 px-3 text-[15px] font-normal",
-                  item.id === current.id ? "bg-accent" : "text-foreground/80",
+                  item.id === current.id ? "bg-[var(--panel-nav-selected)]" : "text-foreground/80",
                 )}
                 aria-current={item.id === current.id ? "page" : undefined}
                 onClick={() => onTab(item.id)}

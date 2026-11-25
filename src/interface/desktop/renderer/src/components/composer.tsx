@@ -61,7 +61,7 @@ export function Composer({
   return (
     <div className={className}>
       <form
-        className="relative rounded-[14px] border border-border bg-card shadow-[0_1px_2px_rgb(0_0_0/0.12),0_10px_30px_rgb(0_0_0/0.14)] transition-colors focus-within:border-muted-foreground/40"
+        className="relative rounded-2xl border border-[var(--composer-outline)] bg-card shadow-[var(--composer-shadow)] transition-colors"
         onSubmit={(event) => {
           event.preventDefault();
           if (canSend) onSubmit();
@@ -71,7 +71,7 @@ export function Composer({
           <div
             role="listbox"
             aria-label={menu.label}
-            className="absolute right-0 bottom-full left-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg"
+            className="absolute right-0 bottom-full left-0 z-10 mb-2 max-h-64 overflow-y-auto dropdown-glass rounded-lg p-1"
           >
             {items.map((item, position) => (
               <button
@@ -139,7 +139,7 @@ export function Composer({
               <Button
                 type="button"
                 size="icon"
-                className="size-8 rounded-lg"
+                className="size-8 rounded-full disabled:border-transparent disabled:bg-foreground/12 disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none"
                 aria-label="Stop"
                 onClick={onStop}
               >
@@ -149,7 +149,7 @@ export function Composer({
               <Button
                 type="submit"
                 size="icon"
-                className="size-8 rounded-lg"
+                className="size-8 rounded-full disabled:border-transparent disabled:bg-foreground/12 disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none"
                 aria-label={sendLabel}
                 disabled={!canSend}
               >

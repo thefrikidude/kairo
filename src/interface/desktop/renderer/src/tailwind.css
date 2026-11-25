@@ -16,13 +16,13 @@
   --color-foreground: var(--text);
   --color-card: var(--surface);
   --color-card-foreground: var(--text);
-  --color-popover: var(--surface);
+  --color-popover: var(--popover);
   --color-popover-foreground: var(--text);
   --color-primary: var(--strong);
   --color-primary-foreground: var(--on-strong);
-  --color-secondary: var(--hover);
+  --color-secondary: var(--muted-bg);
   --color-secondary-foreground: var(--text);
-  --color-muted: var(--hover);
+  --color-muted: var(--muted-bg);
   --color-muted-foreground: var(--muted);
   --color-accent: var(--hover);
   --color-accent-foreground: var(--text);
@@ -30,12 +30,35 @@
   --color-positive: var(--positive);
   --color-warning: var(--warning);
   --color-border: var(--line);
-  --color-input: var(--line);
+  --color-input: var(--input);
   --color-ring: var(--focus);
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --color-message: var(--message);
+  /* Radius scale around a 0.5rem base. */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+}
+
+/* Dialog surface: frosted canvas, a hairline edge and a long soft drop. */
+@utility dialog-glass {
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  backdrop-filter: blur(16px) saturate(1.08);
+  border-color: var(--dialog-border);
+  box-shadow: var(--dialog-shadow);
+}
+
+/* Menu and select popups: glassy popover fill with a hairline edge. */
+@utility dropdown-glass {
+  background: color-mix(
+    in srgb,
+    var(--popover) 18%,
+    color-mix(in srgb, var(--popover) 80%, transparent)
+  );
+  backdrop-filter: blur(16px) saturate(1.08);
+  border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+  box-shadow: var(--popover-shadow);
 }
 
 /*

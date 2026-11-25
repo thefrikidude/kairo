@@ -14,7 +14,7 @@ function SelectTrigger({
   return (
     <SelectPrimitive.Trigger
       className={cn(
-        "flex h-8 items-center gap-2 rounded-md border border-border bg-transparent px-2.5 text-sm font-medium text-foreground outline-none hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
+        "flex h-8 items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-sm font-medium text-foreground outline-none hover:bg-accent data-[state=open]:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:opacity-64",
         className,
       )}
       {...props}
@@ -38,7 +38,7 @@ function SelectContent({
         position="popper"
         sideOffset={6}
         className={cn(
-          "z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
+          "dropdown-glass z-50 max-h-72 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg text-popover-foreground data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95",
           className,
         )}
         {...props}
@@ -57,7 +57,7 @@ function SelectItem({
   return (
     <SelectPrimitive.Item
       className={cn(
-        "relative flex cursor-default select-none items-center rounded-md py-1.5 pr-8 pl-2 text-sm outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-40",
+        "relative flex min-h-7 cursor-pointer select-none items-center rounded-sm py-1 pr-8 pl-2 text-sm outline-none data-[state=checked]:bg-foreground/[0.08] data-[highlighted]:bg-accent data-[disabled]:opacity-64",
         className,
       )}
       {...props}
