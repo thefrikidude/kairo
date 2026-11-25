@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedFileReview, workspaceReview } from "./workspace-review.js";
+import { changedFileReview, workspaceDiffStats, workspaceReview } from "./workspace-review.js";
 async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "kairo-review-")));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -121,4 +121,49 @@ test("deleted files remain reviewable after their whole directory is removed", a
   git(["rm", "-r", "src"]);
   const patch = await changedFileReview(root, "src/code.ts");
   assert.match(patch.diff, /-export const value = 1/);
+});
+
+test("workspaceDiffStats reports working-tree, untracked, and committed changes since baseCommit", async (t) => {
+  const { root, git, base } = await fixture(t);
+  const clean = await workspaceDiffStats(root);
+  assert.deepEqual(clean, {
+    branch: "main",
+    filesChanged: 0,
+    insertions: 0,
+    deletions: 0,
+    untrackedFiles: 0,
+  });
+
+  // Commit one change on the branch, modify another file, and create an untracked file.
+  await writeFile(
+    join(root, "src", "code.ts"),
+    "export const value = 2;\nexport const extra = 3;\n",
+  );
+  git(["add", "src/code.ts"]);
+  git(["commit", "-m", "Add extra"]);
+  await writeFile(join(root, "remove.txt"), "");
+  await writeFile(join(root, "notes.txt"), "line 1\nline 2\nline 3\n");
+
+  const workingOnly = await workspaceDiffStats(root);
+  assert.deepEqual(workingOnly, {
+    branch: "main",
+    filesChanged: 2,
+    insertions: 3,
+    deletions: 1,
+    untrackedFiles: 1,
+  });
+
+  const sinceBase = await workspaceDiffStats(root, base);
+  assert.deepEqual(sinceBase, {
+    branch: "main",
+    baseCommit: base,
+    filesChanged: 3,
+    insertions: 5,
+    deletions: 2,
+    untrackedFiles: 1,
+  });
+
+  const plain = await mkdtemp(join(tmpdir(), "kairo-diffstats-plain-"));
+  t.after(() => rm(plain, { recursive: true, force: true }));
+  assert.equal(await workspaceDiffStats(plain), undefined);
 });

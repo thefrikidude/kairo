@@ -792,13 +792,24 @@ export class SqliteTerminalSessionStore {
   }
   updateTask(
     id: string,
-    changes: { status?: TaskStatus; summary?: string; finishedAt?: number },
+    changes: { status?: TaskStatus; summary?: string; finishedAt?: number | null },
   ): void {
+    const clearFinished = changes.finishedAt === null;
     this.db
       .prepare(
-        "UPDATE delegated_tasks SET status=COALESCE(?, status), summary=COALESCE(?, summary), finished_at=COALESCE(?, finished_at) WHERE id=?",
+        `UPDATE delegated_tasks
+         SET status=COALESCE(?, status),
+             summary=COALESCE(?, summary),
+             finished_at=CASE WHEN ? THEN NULL ELSE COALESCE(?, finished_at) END
+         WHERE id=?`,
       )
-      .run(changes.status ?? null, changes.summary ?? null, changes.finishedAt ?? null, id);
+      .run(
+        changes.status ?? null,
+        changes.summary ?? null,
+        clearFinished ? 1 : 0,
+        clearFinished ? null : (changes.finishedAt ?? null),
+        id,
+      );
   }
   /** After a restart no agent is running, so nothing unfinished can still be going. */
   interruptTasks(): void {

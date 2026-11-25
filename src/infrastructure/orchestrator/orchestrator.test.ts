@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -55,6 +56,7 @@ async function setup(maxChildren?: number) {
   const chats: AcpChats = new AcpChats({
     append: (id, events, agentId) => store.appendChat(id, events, agentId),
     loadState: (id) => store.chatAgentState(id),
+    cachedConfig: (agentId) => store.agentConfig(agentId),
     changed: (id) => orchestrator.onChange(id),
     command: (agentId) => (agentId === "fixture" || agentId === "missing" ? fixture : undefined),
     tools: {
@@ -456,5 +458,339 @@ test("agents are given no tool server unless it is switched on", async () => {
   } finally {
     store.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+async function waitUntil(check: () => boolean, timeoutMs = 4000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("Timed out waiting for condition.");
+    await sleep(15);
+  }
+}
+
+test("an async child finishing automatically wakes the idle parent without a fake user bubble", async () => {
+  const { call, chats, store, parent, done } = await setup();
+  try {
+    const started = await call("delegate_task", { task: "quick ping", title: "Ping" });
+    assert.ok(["queued", "running"].includes(started.status));
+    await waitUntil(() =>
+      store
+        .chatThread(parent.id)
+        .events.some((e) => e.kind === "agent" && e.text.includes("quick ping")),
+    );
+    while (chats.live(parent.id)) await sleep(10);
+    const events = store.chatThread(parent.id).events;
+    assert.equal(
+      events.some((e) => e.kind === "user"),
+      false,
+      "wake-ups should not add a user message bubble",
+    );
+    const agentReply = events.filter((e) => e.kind === "agent").at(-1)!;
+    assert.match(agentReply.text, /\[Kairo: delegated task update\]/);
+    assert.match(agentReply.text, /Task "Ping"/);
+    assert.match(agentReply.text, /completed/);
+  } finally {
+    await done();
+  }
+});
+
+test("async completions while the parent is busy coalesce into one wake-up when its turn ends", async () => {
+  const { call, chats, store, parent, done } = await setup();
+  try {
+    // Keep the parent busy for ~1s while two fast children finish.
+    await chats.send(parent.id, parent.directory, "fixture", "slow parent work");
+    const first = await call("delegate_task", { task: "alpha work", title: "Alpha" });
+    const second = await call("delegate_task", { task: "beta work", title: "Beta" });
+    await waitUntil(
+      () =>
+        store.task(first.taskId)?.status === "completed" &&
+        store.task(second.taskId)?.status === "completed",
+    );
+    // Parent should finish its slow turn, then receive ONE combined wake-up turn.
+    await waitUntil(
+      () => store.chatThread(parent.id).events.filter((e) => e.kind === "agent").length >= 2,
+    );
+    while (chats.live(parent.id)) await sleep(10);
+    const replies = store.chatThread(parent.id).events.filter((e) => e.kind === "agent");
+    assert.equal(replies.length, 2);
+    assert.equal(replies[0]!.text, "Slow done.");
+    assert.match(replies[1]!.text, /2 delegated task updates/);
+    assert.match(replies[1]!.text, /Task "Alpha"/);
+    assert.match(replies[1]!.text, /Task "Beta"/);
+  } finally {
+    await done();
+  }
+});
+
+test("reading a finished task via task_status suppresses a redundant wake-up", async () => {
+  const { call, chats, store, parent, done } = await setup();
+  try {
+    await chats.send(parent.id, parent.directory, "fixture", "slow parent");
+    const started = await call("delegate_task", { task: "done early", title: "Early" });
+    await waitUntil(() => store.task(started.taskId)?.status === "completed");
+    // Parent reads the result before its turn ends, marking it delivered.
+    const status = await call("task_status", { taskId: started.taskId });
+    assert.equal(status.status, "completed");
+    while (chats.live(parent.id)) await sleep(10);
+    await sleep(100);
+    const replies = store.chatThread(parent.id).events.filter((e) => e.kind === "agent");
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0]!.text, "Slow done.");
+  } finally {
+    await done();
+  }
+});
+
+test("an async child needing approval wakes the parent, and a closed parent is never woken", async () => {
+  const { call, chats, orchestrator, store, parent, done } = await setup();
+  try {
+    const started = await call("delegate_task", { task: "ask for edit", title: "Edit" });
+    await waitUntil(() =>
+      store
+        .chatThread(parent.id)
+        .events.some((e) => e.kind === "agent" && e.text.includes("Write notes.txt")),
+    );
+    while (chats.live(parent.id)) await sleep(10);
+    const reply = store
+      .chatThread(parent.id)
+      .events.filter((e) => e.kind === "agent")
+      .at(-1)!;
+    assert.match(reply.text, /waiting for user approval: Write notes\.txt/);
+
+    // Close the parent session before answering, so the child completion does not wake it.
+    orchestrator.closeSession(parent.id);
+    const [task] = orchestrator.tasksFor(parent.id);
+    chats.answer(task!.childChatId, task!.pending!.id, "allow");
+    await waitUntil(() => store.task(started.taskId)?.status === "completed");
+    await sleep(100);
+    assert.equal(store.chatThread(parent.id).events.filter((e) => e.kind === "agent").length, 1);
+  } finally {
+    await done();
+  }
+});
+
+test("task_send continues a completed child chat in the same conversation", async () => {
+  const { call, store, done } = await setup();
+  try {
+    const first = await call("delegate_task", {
+      task: "first step",
+      mode: "wait",
+      title: "Multi-turn",
+    });
+    assert.equal(first.status, "completed");
+    assert.match(first.summary, /first step/);
+    const taskBefore = store.task(first.taskId)!;
+    assert.ok(taskBefore.finishedAt);
+
+    const second = await call("task_send", {
+      taskId: first.taskId,
+      message: "second step",
+      wait: true,
+    });
+    assert.equal(second.status, "completed");
+    assert.match(second.summary, /second step/);
+    const childEvents = store.chatThread(taskBefore.childChatId).events;
+    assert.equal(childEvents.filter((e) => e.kind === "user").map((e) => e.text).length, 2);
+    assert.equal(childEvents.filter((e) => e.kind === "user")[1]!.text, "second step");
+  } finally {
+    await done();
+  }
+});
+
+test("task_send queues after a running turn and interrupt: true pivots immediately", async () => {
+  const { call, store, done } = await setup();
+  try {
+    // Queue mode: waits for "slow" to finish, then runs "queued follow-up".
+    const queuedTask = await call("delegate_task", { task: "slow one", title: "Queued" });
+    const queuedResult = await call("task_send", {
+      taskId: queuedTask.taskId,
+      message: "queued follow-up",
+      wait: true,
+    });
+    assert.equal(queuedResult.status, "completed");
+    assert.match(queuedResult.summary, /queued follow-up/);
+    const queuedChild = store.task(queuedTask.taskId)!.childChatId;
+    const queuedReplies = store
+      .chatThread(queuedChild)
+      .events.filter((e) => e.kind === "agent")
+      .map((e) => e.text);
+    assert.equal(queuedReplies[0], "Slow done.");
+    assert.match(queuedReplies[1]!, /queued follow-up/);
+
+    // Interrupt mode: cancels "slow" right away and pivots without settling as cancelled.
+    const steeredTask = await call("delegate_task", { task: "slow two", title: "Steered" });
+    await sleep(80);
+    const startedAt = Date.now();
+    const steeredResult = await call("task_send", {
+      taskId: steeredTask.taskId,
+      message: "pivot now",
+      interrupt: true,
+      wait: true,
+    });
+    assert.equal(steeredResult.status, "completed");
+    assert.match(steeredResult.summary, /pivot now/);
+    assert.ok(Date.now() - startedAt < 800, "interrupt should pivot before the 1s slow turn ends");
+
+    // Interrupting a task stuck waiting on approval pivots it cleanly too.
+    const waitingTask = await call("delegate_task", {
+      task: "ask first",
+      mode: "wait",
+      title: "Waiting",
+    });
+    assert.equal(waitingTask.status, "waiting");
+    const redirected = await call("task_send", {
+      taskId: waitingTask.taskId,
+      message: "skip editing and summarize",
+      interrupt: true,
+      wait: true,
+    });
+    assert.equal(redirected.status, "completed");
+    assert.match(redirected.summary, /skip editing and summarize/);
+  } finally {
+    await done();
+  }
+});
+
+test("task_send validates input and rejects removed child chats", async () => {
+  const { call, store, done } = await setup();
+  try {
+    const task = await call("delegate_task", { task: "initial", mode: "wait" });
+    assert.match(
+      (await call("task_send", { taskId: "nope", message: "hi" })).error,
+      /No such task/,
+    );
+    assert.match(
+      (await call("task_send", { taskId: task.taskId, message: "" })).error,
+      /message is required/,
+    );
+    store.markWorkspaceRemoved(store.task(task.taskId)!.childChatId);
+    assert.match(
+      (await call("task_send", { taskId: task.taskId, message: "still there?" })).error,
+      /no longer available/,
+    );
+  } finally {
+    await done();
+  }
+});
+
+test("task_status includes Git diff stats for Git child workspaces and omits them outside Git", async () => {
+  const { call, store, parent, done } = await setup();
+  const repo = await mkdtemp(join(tmpdir(), "kairo-orch-git-"));
+  try {
+    // Plain folder task has no diff field.
+    const plain = await call("delegate_task", { task: "hello", mode: "wait" });
+    assert.equal(plain.diff, undefined);
+
+    // Git task reports committed + working-tree + untracked diff stats against baseCommit.
+    const git = (args: string[]) =>
+      execFileSync("git", args, {
+        cwd: repo,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+    git(["init", "-b", "kairo/child-work"]);
+    git(["config", "user.name", "Fixture"]);
+    git(["config", "user.email", "fixture@example.test"]);
+    await writeFile(join(repo, "app.ts"), "export const a = 1;\n");
+    git(["add", "."]);
+    git(["commit", "-m", "Base"]);
+    const baseCommit = git(["rev-parse", "HEAD"]);
+
+    await writeFile(join(repo, "app.ts"), "export const a = 2;\nexport const b = 3;\n");
+    git(["add", "app.ts"]);
+    git(["commit", "-m", "Child change"]);
+    await writeFile(join(repo, "extra.txt"), "one\ntwo\n");
+
+    const child = store.registerWorkspace({
+      repositoryPath: repo,
+      directory: repo,
+      kind: "worktree",
+      branch: "kairo/child-work",
+      baseCommit,
+      managed: true,
+      chat: false,
+      name: "Git task",
+      parentChatId: parent.id,
+    });
+    const task = store.createTask({
+      id: "t-git",
+      parentChatId: parent.id,
+      childChatId: child.id,
+      title: "Git task",
+      status: "completed",
+      workDirectory: repo,
+      summary: "Updated app.ts",
+    });
+
+    const status = await call("task_status", { taskId: task.id });
+    assert.deepEqual(status.diff, {
+      branch: "kairo/child-work",
+      baseCommit,
+      filesChanged: 2,
+      insertions: 4,
+      deletions: 1,
+      untrackedFiles: 1,
+    });
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+    await done();
+  }
+});
+
+test("orchestrator_capabilities exposes current models, efforts, and search, and delegate_task maps effort id", async () => {
+  const { call, store, done } = await setup();
+  try {
+    store.saveAgentConfig("fixture", [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        current: "sonnet-4-6",
+        values: [
+          { value: "sonnet-4-6", name: "Sonnet 4.6" },
+          { value: "sonnet-4-5", name: "Sonnet 4.5" },
+          { value: "opus-4-6", name: "Opus 4.6" },
+          { value: "default", name: "Default" },
+        ],
+      },
+      {
+        id: "reasoning_effort",
+        name: "Effort",
+        category: "thought_level",
+        current: "medium",
+        values: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+    ]);
+
+    const caps = await call("orchestrator_capabilities");
+    const fixtureAgent = caps.agents.find((a: { id: string }) => a.id === "fixture");
+    assert.deepEqual(fixtureAgent.models, [
+      { id: "sonnet-4-6", name: "Sonnet 4.6" },
+      { id: "opus-4-6", name: "Opus 4.6" },
+    ]);
+    assert.equal(fixtureAgent.omittedModels, 2);
+    assert.deepEqual(fixtureAgent.efforts, ["low", "medium", "high"]);
+
+    // Search finds older models too.
+    const searched = await call("orchestrator_capabilities", { search: "4.5" });
+    const found = searched.agents.find((a: { id: string }) => a.id === "fixture");
+    assert.deepEqual(found.models, [{ id: "sonnet-4-5", name: "Sonnet 4.5" }]);
+    assert.equal(found.omittedModels, undefined);
+
+    // delegate_task saves effort under the agent's real thought_level config option id.
+    const delegated = await call("delegate_task", {
+      task: "check config",
+      effort: "high",
+      mode: "wait",
+    });
+    const childId = store.task(delegated.taskId)!.childChatId;
+    assert.equal(store.chatAgentState(childId).config.reasoning_effort, "high");
+  } finally {
+    await done();
   }
 });

@@ -277,7 +277,13 @@ export class AcpChats {
   }
 
   /** Saves the user's message and starts the agent's reply in the background. */
-  async send(chatId: string, directory: string, agentId: string, text: string): Promise<void> {
+  async send(
+    chatId: string,
+    directory: string,
+    agentId: string,
+    text: string,
+    options?: { record?: boolean },
+  ): Promise<void> {
     const command = this.deps.command(agentId);
     if (!command) throw new Error("This agent cannot chat in Kairo yet.");
     const entry = this.entry(chatId);
@@ -290,9 +296,19 @@ export class AcpChats {
     entry.action = undefined;
     entry.tools = undefined;
     entry.activityAt = Date.now();
-    this.deps.append(chatId, [{ kind: "user", text }], agentId);
+    if (options?.record !== false) this.deps.append(chatId, [{ kind: "user", text }], agentId);
     this.changed(chatId, true);
     void this.run(chatId, entry, command, directory, agentId, text);
+  }
+
+  /** Settings offered by this agent, from a live session or the last saved probe. */
+  agentConfig(agentId: string): ChatConfigOption[] | undefined {
+    for (const entry of this.entries.values()) {
+      if (entry.agentId !== agentId) continue;
+      const live = entry.session?.config ?? entry.config;
+      if (live?.length) return live;
+    }
+    return this.deps.cachedConfig?.(agentId);
   }
 
   /**
@@ -491,6 +507,10 @@ export class AcpChats {
     const entry = this.entries.get(chatId);
     if (!entry?.live.busy) return;
     entry.question?.reject(new Error("The user stopped the agent."));
+    if (entry.live.permission) {
+      entry.live = { ...entry.live, permission: undefined };
+      this.changed(chatId, true);
+    }
     if (entry.session) await entry.session.cancel();
     else entry.stopped = true;
   }
