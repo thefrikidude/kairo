@@ -512,14 +512,30 @@ export class SqliteTerminalSessionStore {
       )
       .run(Date.now());
   }
-  /** Every chat that has a conversation, with its last message, for the status list. */
+  /** Every chat that has a conversation, with its last message and agents used, for the status list. */
   chatSummaries(): {
     workspaceId: string;
     agentId?: string;
+    agentIds: string[];
     lastKind?: ChatEvent["kind"];
     lastText?: string;
     lastAt?: number;
   }[] {
+    const historyRows = this.db
+      .prepare(
+        `SELECT workspace_id, agent_id, MAX(seq) AS last_seq
+           FROM chat_events
+          WHERE agent_id IS NOT NULL
+          GROUP BY workspace_id, agent_id
+          ORDER BY last_seq ASC`,
+      )
+      .all() as { workspace_id: string; agent_id: string }[];
+    const agentsByWorkspace = new Map<string, string[]>();
+    for (const item of historyRows) {
+      const list = agentsByWorkspace.get(item.workspace_id) ?? [];
+      list.push(item.agent_id);
+      agentsByWorkspace.set(item.workspace_id, list);
+    }
     const rows = this.db
       .prepare(
         `SELECT t.workspace_id, t.agent_id, e.kind, e.text, e.created_at
@@ -528,13 +544,24 @@ export class SqliteTerminalSessionStore {
             AND e.seq = (SELECT MAX(seq) FROM chat_events WHERE workspace_id = t.workspace_id)`,
       )
       .all() as Record<string, unknown>[];
-    return rows.map((row) => ({
-      workspaceId: String(row.workspace_id),
-      agentId: row.agent_id == null ? undefined : String(row.agent_id),
-      lastKind: row.kind as ChatEvent["kind"],
-      lastText: String(row.text),
-      lastAt: Number(row.created_at),
-    }));
+    return rows.map((row) => {
+      const workspaceId = String(row.workspace_id);
+      const agentId = row.agent_id == null ? undefined : String(row.agent_id);
+      const used = [...(agentsByWorkspace.get(workspaceId) ?? [])];
+      if (agentId) {
+        const index = used.indexOf(agentId);
+        if (index >= 0) used.splice(index, 1);
+        used.push(agentId);
+      }
+      return {
+        workspaceId,
+        agentId,
+        agentIds: used,
+        lastKind: row.kind as ChatEvent["kind"],
+        lastText: String(row.text),
+        lastAt: Number(row.created_at),
+      };
+    });
   }
   /** The settings an agent offered at its last start, if it has started before. */
   agentConfig(agentId: string): ChatConfigOption[] | undefined {

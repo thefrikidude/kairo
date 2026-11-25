@@ -25,21 +25,23 @@ import { usePaneSlots, type Rect } from "./pane-slots.js";
 import { SplitLayout } from "./split-layout.js";
 import { SecondaryPane } from "./secondary-pane.js";
 import { DropZones, type DropZone } from "./drop-zones.js";
-import { X } from "lucide-react";
+import { FolderGit2, GitBranch, Loader2, Pin, SquareDashed, X } from "lucide-react";
 import { ZoomIndicator } from "./zoom-indicator.js";
 import { WindowControls } from "./window-controls.js";
 import { detectAgent } from "./agent-detect.js";
 import { TerminalPanel } from "./terminal-panel.js";
 import { shellLabels } from "./terminal-label.js";
 import { TopbarActions } from "./topbar-actions.js";
+import { AgentIcon } from "./agent-icon.js";
 import { AgentStatusMenu, useAgentStatus } from "./agent-status.js";
+import { ago } from "./agent-status-model.js";
 
 const noWorkspaces: TaskWorkspace[] = [];
 const noTerminals: DesktopBootstrap["terminals"] = [];
 import { WorkspaceTitle } from "./workspace-title.js";
 import { TerminalTabs } from "./terminal-tabs.js";
 import { activityClass, activityLabel } from "./activity.js";
-import { Sidebar } from "./sidebar.js";
+import { monogramTone, projectMonogram, Sidebar } from "./sidebar.js";
 import { SettingsDialog } from "./settings-screen.js";
 import { AgentPicker, ConfirmDialog, NewSessionDialog, RenameDialog } from "./session-dialogs.js";
 import { HomeScreen, seedThread, type Recent } from "./home-screen.js";
@@ -1259,43 +1261,109 @@ export function DesktopApp(): React.JSX.Element {
       </section>
     );
   };
+  const [clock, setClock] = useState(() => Date.now());
+  const anyWorking = useMemo(
+    () =>
+      agentStatus.some((entry) => entry.state === "working") ||
+      (state?.terminals ?? []).some((t) => t.state === "running" && t.activity === "working"),
+    [agentStatus, state?.terminals],
+  );
+  useEffect(() => {
+    const id = setInterval(() => setClock(Date.now()), anyWorking ? 1_000 : 30_000);
+    return () => clearInterval(id);
+  }, [anyWorking]);
+
+  const chatStatusById = useMemo(
+    () =>
+      new Map(
+        agentStatus.filter((entry) => entry.source === "chat").map((entry) => [entry.id, entry]),
+      ),
+    [agentStatus],
+  );
+  const terminalStatusById = useMemo(
+    () =>
+      new Map(
+        agentStatus
+          .filter((entry) => entry.source === "terminal")
+          .map((entry) => [entry.id, entry]),
+      ),
+    [agentStatus],
+  );
+
+  const workspaceActivityAt = useCallback(
+    (item: TaskWorkspace) => {
+      const chatSince = chatStatusById.get(item.id)?.since ?? 0;
+      const termSince = terminalStatusById.get(item.id)?.since ?? 0;
+      const sessionAt = (state?.sessions ?? [])
+        .filter((session) => session.workspaceId === item.id)
+        .reduce((best, session) => Math.max(best, session.updatedAt), 0);
+      return Math.max(chatSince, termSince, sessionAt, item.createdAt);
+    },
+    [chatStatusById, terminalStatusById, state?.sessions],
+  );
+
   const renderWorkspace = (item: TaskWorkspace) => {
     const op = state?.operations.find((op) => op.workspaceId === item.id);
     const label = item.name ?? item.branch ?? name(item.directory);
-    const activity = workspaceActivity(item.id);
-    const used = (state?.sessions ?? [])
+    const termActivity = workspaceActivity(item.id);
+    const chatState = chatStatusById.get(item.id);
+    const termState = terminalStatusById.get(item.id);
+    const sessions = (state?.sessions ?? [])
       .filter((session) => session.workspaceId === item.id)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((session) => session.agentId);
-    // What is running now wins: an agent started by hand in any terminal counts, and an agent that
-    // was quit no longer does. Before anything runs, fall back to the agents the sessions used.
-    const running = [
-      ...new Set(
-        (state?.terminals ?? [])
-          .filter((t) => t.workspaceId === item.id && t.state === "running")
-          .map((t) => detectAgent(t.foreground, state?.agents ?? [], used)?.name)
-          .filter((agentName): agentName is string => !!agentName),
-      ),
-    ];
-    const agents = running.length
-      ? running
-      : [...new Set(used.map((id) => state?.agents.find((agent) => agent.id === id)?.name ?? id))];
+      .sort((a, b) => a.updatedAt - b.updatedAt);
+    const usedSessionIds = sessions.map((session) => session.agentId);
+    const runningIds = (state?.terminals ?? [])
+      .filter((t) => t.workspaceId === item.id && t.state === "running")
+      .map((t) => detectAgent(t.foreground, state?.agents ?? [], [...usedSessionIds].reverse())?.id)
+      .filter((id): id is string => !!id);
+    // Distinct agents in chronological order so the most recently active sits rightmost.
+    const orderedAgents: string[] = [];
+    const pushAgent = (id: string) => {
+      const existing = orderedAgents.indexOf(id);
+      if (existing >= 0) orderedAgents.splice(existing, 1);
+      orderedAgents.push(id);
+    };
+    for (const id of usedSessionIds) pushAgent(id);
+    for (const id of chatState?.agentIds ?? (chatState?.agentId ? [chatState.agentId] : []))
+      pushAgent(id);
+    for (const id of runningIds) pushAgent(id);
+
     // Opening a workspace from the sidebar shows its agent, not whichever shell was last open.
-    const lastSession = (state?.sessions ?? [])
-      .filter((session) => session.workspaceId === item.id)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const lastSession = sessions.at(-1);
     const agentTab = lastSession ? `session:${lastSession.id}` : undefined;
-    const agentLabel = agents.length > 1 ? `${agents[0]} +${agents.length - 1}` : agents[0];
-    const note = item.unavailable
-      ? "Unavailable"
-      : op && op.phase !== "ready"
-        ? op.phase
-        : activity === "waiting"
-          ? "Waiting for you"
-          : undefined;
+
+    const working = chatState?.state === "working" || termActivity === "working";
+    const needsYou = !working && (chatState?.state === "needs_you" || termActivity === "waiting");
+    const failed =
+      !working &&
+      !needsYou &&
+      (item.unavailable || chatState?.state === "failed" || termActivity === "error");
+    const workingSince =
+      chatState?.state === "working"
+        ? chatState.since
+        : termState?.state === "working"
+          ? termState.since
+          : 0;
+    const elapsedSeconds =
+      workingSince > 0 ? Math.max(0, Math.floor((clock - workingSince) / 1000)) : 0;
+    const workingLabel =
+      workingSince > 0
+        ? elapsedSeconds < 60
+          ? `Working ${elapsedSeconds}s`
+          : elapsedSeconds < 3600
+            ? `Working ${Math.floor(elapsedSeconds / 60)}m`
+            : `Working ${Math.floor(elapsedSeconds / 3600)}h`
+        : "Working";
+
+    const lastAt = workspaceActivityAt(item);
+    const projectLabel = item.chat ? undefined : name(item.repositoryPath);
+    const branchLabel = item.branch ?? (item.kind === "worktree" ? "worktree" : undefined);
+    const showFooter = !!branchLabel || orderedAgents.length > 0;
+
     return (
       <div
         key={item.id}
+        role="listitem"
         data-workspace-id={item.id}
         className={`session-row workspace-row ${workspace?.id === item.id ? "selected" : ""}`}
         {...menuHandlers(`${label} actions`, workspaceCommands(item))}
@@ -1308,21 +1376,83 @@ export function DesktopApp(): React.JSX.Element {
         onDragEnd={() => setDragging(undefined)}
       >
         <button
-          className="session"
+          className="session workspace-card"
           aria-current={workspace?.id === item.id ? "page" : undefined}
           disabled={pending}
           onClick={() => void chooseWorkspace(item.id, agentTab)}
         >
-          <span
-            className={`session-status ${item.unavailable ? "status-error" : activityClass[activity]}`}
-            title={item.unavailable ? "Unavailable" : activityLabel[activity]}
-          />
-          <span className="session-labels">
-            <span className="session-title">{label}</span>
-            {/* The branch or folder kind is not repeated here; only states that need attention. */}
-            {note && <small className="session-workspace-label">{note}</small>}
-          </span>
-          {agentLabel && <small className="session-agent">{agentLabel}</small>}
+          <div className="flex w-full items-center justify-between gap-2 text-xs">
+            <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+              {projectLabel ? (
+                <>
+                  <span
+                    className={`inline-flex size-4 shrink-0 items-center justify-center rounded text-[9px] font-semibold tracking-tight ${monogramTone(projectLabel)}`}
+                    aria-hidden="true"
+                  >
+                    {projectMonogram(projectLabel)}
+                  </span>
+                  <span className="truncate text-xs">{projectLabel}</span>
+                </>
+              ) : (
+                <>
+                  <SquareDashed className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                  <span className="truncate text-xs">No project</span>
+                </>
+              )}
+              {item.pinned && <Pin className="size-3 shrink-0 opacity-70" aria-label="Pinned" />}
+            </div>
+            <div className="shrink-0 text-[11px] tabular-nums">
+              {working ? (
+                <span className="inline-flex items-center gap-1 font-medium text-sky-600 dark:text-sky-400">
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                  {workingLabel}
+                </span>
+              ) : needsYou ? (
+                <span className="font-medium text-warning">Needs you</span>
+              ) : failed ? (
+                <span className="font-medium text-destructive">
+                  {item.unavailable ? "Unavailable" : "Failed"}
+                </span>
+              ) : op && op.phase !== "ready" ? (
+                <span className="text-muted-foreground">{op.phase}</span>
+              ) : (
+                <span className="text-muted-foreground/80">{ago(lastAt, clock)}</span>
+              )}
+            </div>
+          </div>
+          <div className="w-full truncate text-[13.5px] font-medium leading-snug text-foreground">
+            {label}
+          </div>
+          {showFooter && (
+            <div className="flex w-full items-center justify-between gap-2 pt-0.5">
+              <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+                {branchLabel && (
+                  <>
+                    {item.kind === "worktree" ? (
+                      <FolderGit2 className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                    ) : (
+                      <GitBranch className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                    )}
+                    <span className="truncate font-mono" title={branchLabel}>
+                      {branchLabel}
+                    </span>
+                  </>
+                )}
+              </div>
+              {orderedAgents.length > 0 && (
+                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {orderedAgents.map((id, index) => (
+                    <AgentIcon
+                      key={id}
+                      agentId={id}
+                      name={state?.agents.find((agent) => agent.id === id)?.name ?? id}
+                      active={index === orderedAgents.length - 1}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </button>
       </div>
     );
@@ -1410,19 +1540,14 @@ export function DesktopApp(): React.JSX.Element {
         state={state}
         groups={groups}
         chats={chats}
-        collapsed={collapsed}
-        setCollapsed={setCollapsed}
+        activityAt={workspaceActivityAt}
         renderWorkspace={renderWorkspace}
         menuHandlers={menuHandlers}
         projectActions={projectActions}
         action={action}
-        newChat={() => {
-          setSettings(false);
-          setWorkspaceDialog("");
-        }}
         createChat={() => {
           setSettings(false);
-          setWorkspaceDialog("");
+          newChat();
         }}
         onSearch={() => setPalette("jump")}
         setWorkspaceDialog={setWorkspaceDialog}

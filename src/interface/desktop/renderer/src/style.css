@@ -348,41 +348,30 @@ button svg {
   min-width: 0;
   font-size: 12px;
 }
+.session.workspace-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 10px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+}
 .session-row {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   flex: none;
   min-width: 0;
-  border-radius: 8px;
+  border-radius: 10px;
 }
-/* Tasks an orchestrator started: a line down from the parent's name with a tick to each task. */
+/* Tasks an orchestrator started: subtle rail nesting child task cards under their parent. */
 .task-tree {
-  margin-left: 22px;
-}
-.task-tree > .session-row::before,
-.task-tree > .session-row::after {
-  content: "";
-  position: absolute;
-  left: 30px;
-  background: color-mix(in srgb, var(--muted) 45%, transparent);
-  pointer-events: none;
-}
-.task-tree > .session-row::before {
-  top: 0;
-  bottom: 0;
-  width: 1px;
-}
-.task-tree > .session-row:first-child::before {
-  top: -4px;
-}
-.task-tree > .session-row:last-child::before {
-  bottom: 50%;
-}
-.task-tree > .session-row::after {
-  top: 50%;
-  width: 14px;
-  height: 1px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
 }
 .session-row:hover {
   background: var(--sidebar-row-hover);
@@ -390,16 +379,16 @@ button svg {
 .session-row.selected {
   background: var(--sidebar-row-selected);
 }
+:root[data-theme="light"] .session-row.selected {
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    0 1px 2px rgb(0 0 0 / 4%);
+}
 .session-row .session {
   background: transparent;
 }
 .session.selected {
   background: var(--sidebar-row-selected);
-}
-.session span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 @keyframes session-spin {
   to {
@@ -1483,28 +1472,34 @@ body.pane-resizing {
   box-shadow: var(--popover-shadow);
 }
 
-/* A wide, invisible grab area with a thin line that lights up once the pointer has rested on it. */
+/* A wide grab area centered on a thin matte sidebar divider that firms up on hover and drag. */
 .sidebar-resize-handle::before,
 .context-resize-handle::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 2px;
-  background: transparent;
-  transition: background-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    width 120ms ease,
+    left 120ms ease;
 }
 .sidebar-resize-handle::before {
-  left: 2px;
+  left: 3px;
+  width: 1px;
+  background: var(--line);
 }
 .context-resize-handle::before {
   left: 0;
+  width: 2px;
+  background: transparent;
 }
-.sidebar-resize-handle:hover::before,
-.context-resize-handle:hover::before {
-  /* The sidebar rail shows the border colour on hover. */
+.sidebar-resize-handle:hover::before {
   background: var(--input);
-  transition-delay: 350ms;
+}
+.context-resize-handle:hover::before {
+  background: var(--input);
+  transition-delay: 250ms;
 }
 .sidebar-resize-handle:focus-visible,
 .context-resize-handle:focus-visible {
@@ -1512,19 +1507,27 @@ body.pane-resizing {
 }
 .sidebar-resize-handle:focus-visible::before,
 .context-resize-handle:focus-visible::before,
-.sidebar-resize-handle.active::before {
+.sidebar-resize-handle.active::before,
+.app-shell.sidebar-resizing .sidebar-resize-handle::before {
+  width: 2px;
   background: var(--focus);
   transition-delay: 0s;
 }
+.sidebar-resize-handle:focus-visible::before,
+.sidebar-resize-handle.active::before,
+.app-shell.sidebar-resizing .sidebar-resize-handle::before {
+  left: 2px;
+}
 
-/* Sidebar: New and Search at the top, then collapsible Pinned, Projects and chat sections. */
+/* Sidebar: compact Search + filter/folder/new-chat toolbar, then collapsible sections. */
 .sidebar-header {
   margin-bottom: 0;
 }
 .sidebar-nav {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
   padding: 2px 0 4px;
 }
 .sidebar-nav-row svg {

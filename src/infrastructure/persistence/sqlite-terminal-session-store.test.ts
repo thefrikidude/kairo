@@ -385,17 +385,24 @@ test("chat summaries give each conversation's last message", async () => {
       a.id,
       [
         { kind: "user", text: "first" },
-        { kind: "agent", text: "last of a" },
+        { kind: "agent", text: "from claude", agentId: "claude" },
       ],
       "claude",
     );
+    store.appendChat(a.id, [{ kind: "agent", text: "last of a", agentId: "codex" }], "codex");
     store.appendChat(b.id, [{ kind: "user", text: "only of b" }], "codex");
     const summaries = store.chatSummaries().sort((x, y) => x.lastText!.localeCompare(y.lastText!));
     assert.deepEqual(
-      summaries.map((entry) => [entry.workspaceId, entry.agentId, entry.lastKind, entry.lastText]),
+      summaries.map((entry) => [
+        entry.workspaceId,
+        entry.agentId,
+        entry.agentIds,
+        entry.lastKind,
+        entry.lastText,
+      ]),
       [
-        [a.id, "claude", "agent", "last of a"],
-        [b.id, "codex", "user", "only of b"],
+        [a.id, "codex", ["claude", "codex"], "agent", "last of a"],
+        [b.id, "codex", ["codex"], "user", "only of b"],
       ],
     );
   } finally {

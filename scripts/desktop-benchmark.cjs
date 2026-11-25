@@ -75,7 +75,7 @@ async function memoryStage(stage) {
 async function run() {
   win.show();
   win.focus();
-  await waitFor("!!document.querySelector('.project-heading') && !!window.kairo");
+  await waitFor("!!document.querySelector('.sidebar .session-row') && !!window.kairo");
   const startupMs = performance.now() - started;
   await sleep(1_000);
   const sessions = await evaluate("window.kairo.bootstrap().then(value => value.sessions)");

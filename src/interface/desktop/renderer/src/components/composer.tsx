@@ -5,9 +5,8 @@ import { Textarea } from "./ui/textarea.js";
 import { cn } from "../lib/utils.js";
 
 /**
- * The message box shared by the start screens and chats: a soft rounded card that grows with the
- * text and holds only the send button, with the controls (location, agent, model) in a row
- * beneath it, outside the card.
+ * The message box shared by the start screens and chats: a unified rounded card with a full-width
+ * auto-growing input above a compact toolbar holding context controls and the send/stop button.
  */
 export function Composer({
   value,
@@ -61,7 +60,7 @@ export function Composer({
   return (
     <div className={className}>
       <form
-        className="relative rounded-2xl border border-[var(--composer-outline)] bg-card shadow-[var(--composer-shadow)] transition-colors"
+        className="relative rounded-2xl border border-[var(--composer-outline)] bg-card shadow-[var(--composer-shadow)] transition-[border-color,box-shadow] duration-150 focus-within:border-[var(--input)]"
         onSubmit={(event) => {
           event.preventDefault();
           if (canSend) onSubmit();
@@ -71,7 +70,7 @@ export function Composer({
           <div
             role="listbox"
             aria-label={menu.label}
-            className="absolute right-0 bottom-full left-0 z-10 mb-2 max-h-64 overflow-y-auto dropdown-glass rounded-lg p-1"
+            className="dropdown-glass absolute right-0 bottom-full left-0 z-10 mb-2 max-h-64 overflow-y-auto rounded-xl p-1"
           >
             {items.map((item, position) => (
               <button
@@ -99,13 +98,13 @@ export function Composer({
             ))}
           </div>
         )}
-        <div className="flex items-end gap-2 py-2 pr-3 pl-1">
+        <div className="px-4 pt-3.5 pb-1.5">
           <Textarea
             aria-label={label}
             placeholder={placeholder}
             rows={1}
             autoFocus={autoFocus}
-            className="field-sizing-content max-h-56 min-h-10 flex-1 px-4 py-2 text-[15px] leading-6"
+            className="field-sizing-content max-h-56 min-h-11 w-full text-[15px] leading-6 placeholder:text-muted-foreground/70"
             value={value}
             onChange={(event) => onChange(event.target.value)}
             onKeyDown={(event) => {
@@ -133,38 +132,35 @@ export function Composer({
               }
             }}
           />
-          {/* A slot as tall as one line of text, so the button lines up with it. */}
-          <div className="flex h-10 shrink-0 items-center">
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pt-1 pb-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">{leading}</div>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {trailing}
             {onStop ? (
               <Button
                 type="button"
                 size="icon"
-                className="size-8 rounded-full disabled:border-transparent disabled:bg-foreground/12 disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none"
+                className="ml-1 size-8 rounded-full disabled:border-transparent disabled:bg-foreground/12 disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none"
                 aria-label="Stop"
                 onClick={onStop}
               >
-                <Square className="fill-current" />
+                <Square className="size-3.5 fill-current" />
               </Button>
             ) : (
               <Button
                 type="submit"
                 size="icon"
-                className="size-8 rounded-full disabled:border-transparent disabled:bg-foreground/12 disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none"
+                className="ml-1 size-8 rounded-full disabled:border-transparent disabled:bg-foreground/10 disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none"
                 aria-label={sendLabel}
                 disabled={!canSend}
               >
-                <ArrowUp />
+                <ArrowUp className="size-4" />
               </Button>
             )}
           </div>
         </div>
       </form>
-      {(leading || trailing) && (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-2">
-          <div className="flex min-w-0 items-center gap-1">{leading}</div>
-          <div className="flex items-center gap-1">{trailing}</div>
-        </div>
-      )}
     </div>
   );
 }

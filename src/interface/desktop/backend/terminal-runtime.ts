@@ -999,6 +999,7 @@ export async function createTerminalDesktopRuntime(
             title: item.name ?? item.branch ?? basename(item.directory),
             project: item.chat ? "This computer" : basename(item.repositoryPath),
             agentId: summary.agentId,
+            agentIds: summary.agentIds,
             ...(live ?? {
               state: "idle" as const,
               detail: clip(summary.lastText),
