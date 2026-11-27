@@ -65,9 +65,11 @@ export type TerminalDesktopBootstrap = {
   agents: TerminalAgentInfo[];
   sessions: TerminalSession[];
   archivedSessions: TerminalSession[];
+  /** Every chat, including archived and removed ones; the field keeps its older name. */
   workspaces: TaskWorkspace[];
+  /** The projects the user added, oldest first. A chat's `projectPath` is one of these. */
   projects: string[];
-  /** Parent folder of chat workspaces; a project path equal to this is the "This computer" group. */
+  /** Where chats with no project get their private folders. */
   chatsRoot: string;
   terminals: WorkspaceTerminal[];
   activeSessionId?: string;
@@ -100,11 +102,8 @@ export interface TerminalDesktopApi {
   pickWorkspace(): Promise<string | undefined>;
   selectWorkspace(id: string): Promise<TerminalDesktopBootstrap>;
   openSession(id: string): Promise<TerminalDesktopBootstrap>;
-  newSession(
-    agentId: string,
-    workspace: string,
-    selection?: WorkspaceSelection,
-  ): Promise<TerminalDesktopBootstrap>;
+  /** Opens an agent terminal as a new tab of this chat. */
+  newSession(agentId: string, chatId: string): Promise<TerminalDesktopBootstrap>;
   startSession(id: string, mode?: SessionStartMode): Promise<TerminalDesktopBootstrap>;
   stopSession(id: string): Promise<TerminalDesktopBootstrap>;
   setNativeSession(

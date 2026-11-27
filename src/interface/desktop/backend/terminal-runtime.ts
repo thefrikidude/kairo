@@ -38,7 +38,6 @@ import type {
   TerminalAgentInfo,
   SessionStartMode,
 } from "../../../domain/terminal-agent.js";
-import type { WorkspaceSelection } from "../../../domain/task-workspace.js";
 import type { AgentStatus, ChatEvent } from "../../../domain/chat.js";
 import { AcpChats, acpCommand } from "../../../infrastructure/acp/acp-chats.js";
 import { Orchestrator } from "../../../infrastructure/orchestrator/orchestrator.js";
@@ -123,14 +122,15 @@ export async function createTerminalDesktopRuntime(
       // Inside a Git project a task gets its own worktree unless asked to share; elsewhere it
       // shares the parent's folder. Asking for a worktree outside Git fails with Git's reason.
       const inGit =
-        !parent.chat &&
-        (await git.refs(parent.repositoryPath).then(
+        !!parent.projectPath &&
+        (await git.refs(parent.projectPath).then(
           (r) => r.git,
           () => false,
         ));
       if (isolation === "worktree" || (isolation !== "shared" && inGit)) {
         const child = await lifecycle.createForTask({
-          project: parent.repositoryPath,
+          // A chat with no project has a plain folder, so Git explains why it cannot have one.
+          project: parent.projectPath ?? parent.directory,
           name: title,
           // The child starts from the parent's branch, so it sees the work committed there.
           baseRef: parent.branch,
@@ -139,18 +139,14 @@ export async function createTerminalDesktopRuntime(
         emit("sessions:changed", undefined);
         return { id: child.id, directory: child.directory };
       }
-      // A shared child still has a private chat folder of its own; its agent works in the parent's.
-      const root = chatsRoot();
-      await mkdir(root, { recursive: true, mode: 0o700 });
-      const resolvedRoot = await realpath(root);
-      const directory = join(resolvedRoot, randomUUID().slice(0, 8));
-      await mkdir(directory, { mode: 0o700 });
-      const child = store.registerWorkspace({
-        repositoryPath: resolvedRoot,
-        directory,
-        kind: "folder",
+      // A shared child is another chat in the parent's folder, in the parent's project.
+      const child = store.addChat({
+        projectPath: parent.projectPath,
+        directory: parent.directory,
+        kind: parent.kind,
+        branch: parent.branch,
+        baseCommit: parent.baseCommit,
         managed: false,
-        chat: true,
         name: title,
         parentChatId: parent.id,
       });
@@ -200,12 +196,16 @@ export async function createTerminalDesktopRuntime(
       saveAgentChoice: (agentId, configId, value) =>
         store.saveAgentChoice(agentId, configId, value),
       saveConfigOptions: (agentId, options) => store.saveAgentConfig(agentId, options),
-      // A chat's folder is private and new for every chat, so chats share one list per agent;
-      // a project's commands can differ, so those are kept per project.
+      // A chat with no project has a private folder that is new for every chat, so those chats
+      // share one list per agent; a project's commands can differ, so those are kept per folder.
       cachedCommands: (id, agentId, directory) =>
-        store.agentCommands(agentId, store.workspace(id)?.chat ? "" : directory),
+        store.agentCommands(agentId, store.workspace(id)?.projectPath ? directory : ""),
       saveCommands: (id, agentId, directory, commands) =>
-        store.saveAgentCommands(agentId, store.workspace(id)?.chat ? "" : directory, commands),
+        store.saveAgentCommands(
+          agentId,
+          store.workspace(id)?.projectPath ? directory : "",
+          commands,
+        ),
       command: (agentId) => acpCommand(agentId, agentPath, claudePath),
     });
   // How much of each agent's plan is used, read from the agent itself (see infrastructure/usage).
@@ -250,22 +250,11 @@ export async function createTerminalDesktopRuntime(
       emit("sessions:changed", undefined);
     },
   );
-  /**
-   * A plain folder describes itself as its own project, which would pull a chat out of
-   * "This computer". Chats live directly under the chats root, so keep them there.
-   */
-  async function describeWorkspace(directory: string) {
-    const description = await git.describe(directory);
-    const root = chatsRoot();
-    return dirname(description.directory) === root
-      ? { ...description, repositoryPath: root }
-      : description;
-  }
   async function refreshWorkspace(id: string): Promise<void> {
     const value = store.workspace(id);
     if (!value || value.removedAt) return;
     try {
-      store.reconcileWorkspace(id, await describeWorkspace(value.directory));
+      store.refreshChat(id, await git.describe(value.directory));
       store.updateWorkspace(id, { unavailable: false });
     } catch {
       store.updateWorkspace(id, { unavailable: true });
@@ -278,18 +267,18 @@ export async function createTerminalDesktopRuntime(
     return value;
   }
   function workspace(id: unknown) {
-    if (typeof id !== "string") throw new Error("Choose a workspace.");
+    if (typeof id !== "string") throw new Error("Choose a chat.");
     const value = store.workspace(id);
-    if (!value || value.removedAt) throw new Error("This workspace was removed or is unavailable.");
-    if (archiving.has(value.id)) throw new Error("This workspace is being archived.");
-    if (removing.has(value.id)) throw new Error("This workspace is being removed.");
+    if (!value || value.removedAt) throw new Error("This chat was removed or is unavailable.");
+    if (archiving.has(value.id)) throw new Error("This chat is being archived.");
+    if (removing.has(value.id)) throw new Error("This chat is being removed.");
     return value;
   }
   function associatedWorkspace(id: unknown) {
-    if (typeof id !== "string") throw new Error("Choose a workspace or session.");
+    if (typeof id !== "string") throw new Error("Choose a chat or session.");
     return workspace(store.get(id)?.workspaceId ?? id);
   }
-  /** Chats are folder workspaces in private scratch directories, grouped apart from projects. */
+  /** A chat with no project gets a private folder here. */
   const chatsRoot = () => {
     const root = join(stateDir(), "chats");
     // Workspaces store resolved paths, so the group key must be resolved too (macOS /var symlink).
@@ -299,9 +288,6 @@ export async function createTerminalDesktopRuntime(
       return root;
     }
   };
-
-  // Chats made before workspaces carried a `chat` flag are recognised by their location.
-  store.markChats(chatsRoot());
 
   function snapshot(navigationOnly = false): TerminalDesktopBootstrap {
     const active = store.activeSessionId();
@@ -361,7 +347,7 @@ export async function createTerminalDesktopRuntime(
         );
         if (candidates.length > 1) {
           const notice =
-            "More than one native conversation changed in this workspace. Save an exact Resume ID before reopening.";
+            "More than one native conversation changed in this chat. Save an exact Resume ID before reopening.";
           if (sessionNotices[id] !== notice) {
             store.clearNativeSession(id);
             sessionNotices[id] = notice;
@@ -400,7 +386,7 @@ export async function createTerminalDesktopRuntime(
         (lifecycle.busy(target.id) &&
           store.operations().some((op) => op.workspaceId === target.id && op.phase !== "ready"))
       )
-        throw new Error("Restore this workspace or finish preparation before starting an agent.");
+        throw new Error("Restore this chat or finish preparation before starting an agent.");
       const existing = terminals.list().find((terminal) => terminal.sessionId === id);
       if (existing?.state === "running") return;
       if (existing) {
@@ -627,7 +613,7 @@ export async function createTerminalDesktopRuntime(
         return catalog;
       case "workspace:open": {
         if (typeof first !== "string") throw new Error("Choose a folder.");
-        // Adding a project only lists it; workspaces are created inside it on demand.
+        // Adding a project only lists it; chats are created inside it on demand.
         store.registerProject((await git.describe(first)).repositoryPath);
         return snapshot();
       }
@@ -645,12 +631,10 @@ export async function createTerminalDesktopRuntime(
         const resolvedRoot = await realpath(root);
         const directory = join(resolvedRoot, randomUUID().slice(0, 8));
         await mkdir(directory, { mode: 0o700 });
-        const target = store.registerWorkspace({
-          repositoryPath: resolvedRoot,
+        const target = store.addChat({
           directory,
           kind: "folder",
           managed: false,
-          chat: true,
           name: "New chat",
         });
         store.setActiveSession(undefined);
@@ -667,11 +651,19 @@ export async function createTerminalDesktopRuntime(
         const target = workspace(first);
         if (!target.archivedAt)
           await handle({ ...request, method: "workspace:archive", args: [target.id] });
-        if (target.managed)
+        // Chats can share a folder (a task shares its parent's), so a folder is only removed
+        // with the last chat that uses it.
+        const shared = store
+          .workspaces()
+          .some(
+            (other) =>
+              other.id !== target.id && !other.removedAt && other.directory === target.directory,
+          );
+        if (target.managed && !shared)
           await handle({ ...request, method: "worktrees:remove", args: [target.id] });
         else {
-          // Only chat scratch folders are ours to delete; project folders stay on disk.
-          if (dirname(target.directory) === chatsRoot())
+          // Only private chat folders are ours to delete; project folders stay on disk.
+          if (!shared && dirname(target.directory) === chatsRoot())
             await rm(target.directory, { recursive: true, force: true });
           store.markWorkspaceRemoved(target.id);
         }
@@ -685,18 +677,18 @@ export async function createTerminalDesktopRuntime(
       }
       case "project:remove": {
         if (typeof first !== "string") throw new Error("Choose a project.");
-        // Deleting a project deletes its workspaces: worktrees go through Git's own safety
-        // checks, while shared folders are only unlisted and never removed from disk.
+        // Deleting a project deletes its chats: worktrees go through Git's own safety checks,
+        // while the project folder is never removed from disk.
         for (const owned of store
           .workspaces()
-          .filter((item) => item.repositoryPath === first && !item.removedAt))
+          .filter((item) => item.projectPath === first && !item.removedAt))
           await handle({ ...request, method: "workspace:delete", args: [owned.id] });
         store.removeProject(first);
         return snapshot();
       }
       case "workspace:select": {
         const target = workspace(first);
-        if (target.archivedAt) throw new Error("Restore this workspace first.");
+        if (target.archivedAt) throw new Error("Restore this chat first.");
         const refreshing = refreshWorkspace(target.id).then(() =>
           emit("sessions:changed", undefined),
         );
@@ -752,7 +744,7 @@ export async function createTerminalDesktopRuntime(
               terminals.list(target.id).some((t) => t.id === second.slice(9)))
           )
         )
-          throw new Error("Choose a tab belonging to this workspace.");
+          throw new Error("Choose a tab belonging to this chat.");
         store.updateWorkspace(target.id, { lastTab: second });
         if (second.startsWith("terminal:")) {
           store.setActiveSession(undefined);
@@ -798,24 +790,16 @@ export async function createTerminalDesktopRuntime(
         await lifecycle.retry(first);
         return snapshot();
       case "session:new": {
+        // An agent terminal opens as a new tab of a chat, in that chat's folder.
         agentDefinition(first);
         if (typeof first !== "string" || typeof second !== "string")
-          throw new Error("Choose an installed agent and project.");
+          throw new Error("Choose an installed agent and a chat.");
         if (!(await agents.refresh()).find((agent) => agent.id === first)?.installed)
           throw new Error("Install this agent, then refresh the agent list.");
-        const selection = third as WorkspaceSelection | undefined;
-        let description;
-        if (!selection || selection.kind === "folder")
-          description = await describeWorkspace(second);
-        else if (selection.kind === "worktree")
-          description = await git.create(second, selection.branch, selection.baseRef);
-        else if (selection.kind === "existing")
-          description = await git.existing(second, selection.directory);
-        else throw new Error("Choose a valid workspace mode.");
-        const target = store.registerWorkspace(description);
+        const target = workspace(second);
         if (target.archivedAt || target.unavailable || lifecycle.busy(target.id))
           throw new Error(
-            "Restore an available workspace and finish preparation before adding an agent.",
+            "Restore an available chat and finish preparation before adding an agent.",
           );
         const current = store.create(target.id, first);
         store.setActiveSession(current.id);
@@ -825,8 +809,7 @@ export async function createTerminalDesktopRuntime(
       case "session:open":
       case "session:start": {
         const current = session(first);
-        if (workspace(current.workspaceId).archivedAt)
-          throw new Error("Restore this workspace first.");
+        if (workspace(current.workspaceId).archivedAt) throw new Error("Restore this chat first.");
         store.setActiveSession(current.id);
         const mode: SessionStartMode = second === "fresh" || second === "picker" ? second : "auto";
         await start(current.id, mode);
@@ -888,8 +871,10 @@ export async function createTerminalDesktopRuntime(
             [...starts.keys()].some((id) => store.get(id)?.workspaceId === target.id) ||
             terminals.hasProcesses(target.directory, overlaps)
           )
-            throw new Error("Close this workspace's terminals before removing it.");
-          await git.remove(target);
+            throw new Error("Close this chat's terminals before removing its worktree.");
+          if (!target.projectPath)
+            throw new Error("Only worktrees created by Kairo can be removed here.");
+          await git.remove({ ...target, repositoryPath: target.projectPath });
           store.markWorkspaceRemoved(target.id);
           return snapshot();
         } finally {
@@ -901,12 +886,12 @@ export async function createTerminalDesktopRuntime(
       case "terminal:create": {
         const target = workspace(first);
         if (target.archivedAt || target.unavailable)
-          throw new Error("Restore an available workspace before opening a terminal.");
+          throw new Error("Restore an available chat before opening a terminal.");
         pendingTerminalCreates.set(target.id, (pendingTerminalCreates.get(target.id) ?? 0) + 1);
         try {
-          // A chat belongs to no project, so its shell opens in the home folder rather than the
-          // chat's private scratch directory.
-          const directory = target.chat ? homedir() : target.directory;
+          // A chat with no project has only a private folder, so its shell opens in the home
+          // folder instead; any other chat's shell opens where its agent works.
+          const directory = target.projectPath ? target.directory : homedir();
           return await terminals.create(target.id, directory, second === true);
         } finally {
           pendingTerminalCreates.set(target.id, (pendingTerminalCreates.get(target.id) ?? 1) - 1);
@@ -997,7 +982,7 @@ export async function createTerminalDesktopRuntime(
             id: item.id,
             source: "chat",
             title: item.name ?? item.branch ?? basename(item.directory),
-            project: item.chat ? "This computer" : basename(item.repositoryPath),
+            project: item.projectPath ? basename(item.projectPath) : "No project",
             agentId: summary.agentId,
             agentIds: summary.agentIds,
             ...(live ?? {

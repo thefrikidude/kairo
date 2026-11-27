@@ -94,7 +94,10 @@ const head = () =>
 // --- launch -----------------------------------------------------------------------------------
 
 async function launch() {
-  const store = join(repo, "dist/infrastructure/persistence/sqlite-terminal-session-store.js");
+  // --seed-from <checkout> seeds the state with another build's store, such as an older version,
+  // so the app can be checked migrating it on launch. That checkout needs its own `pnpm build`.
+  const seedRepo = typeof flags["seed-from"] === "string" ? resolve(flags["seed-from"]) : repo;
+  const store = join(seedRepo, "dist/infrastructure/persistence/sqlite-terminal-session-store.js");
   if (!existsSync(store) || !existsSync(join(repo, "out/main/index.js"))) {
     fail("Build first: pnpm build && pnpm desktop:build");
   }
@@ -130,22 +133,61 @@ async function launch() {
 
   const { SqliteTerminalSessionStore } = await import(pathToFileURL(store).href);
   const { GitWorkspaces } = await import(
-    pathToFileURL(join(repo, "dist/infrastructure/repository/git-workspaces.js")).href
+    pathToFileURL(join(seedRepo, "dist/infrastructure/repository/git-workspaces.js")).href
   );
   const database = await SqliteTerminalSessionStore.open(join(state, "sessions.sqlite"));
   // --empty skips seeding so the first-run home screen can be checked.
   const seeded = {};
-  // --with-project adds the repo as a project only, like opening a folder, with no workspace.
+  // --with-project adds the repo as a project only, like opening a folder, with no chat.
   if (flags.empty && flags["with-project"]) database.registerProject(project);
+  // A chat in each folder's project; an older store registers a workspace instead.
+  const addChat = async (directory) => {
+    const description = await new GitWorkspaces().describe(directory);
+    return database.addChat
+      ? database.addChat({ ...description, projectPath: description.repositoryPath })
+      : database.registerWorkspace(description);
+  };
   if (!flags.empty) {
-    const shared = database.registerWorkspace(await new GitWorkspaces().describe(project));
+    const shared = await addChat(project);
     const ticker = database.create(shared.id, "codex", "Ticker agent");
     const quiet = database.create(shared.id, "claude", "Quiet agent");
-    const folder = database.registerWorkspace(await new GitWorkspaces().describe(plain));
+    const folder = await addChat(plain);
     const plainAgent = database.create(folder.id, "codex", "Plain agent");
     database.setActiveSession(ticker.id);
     seeded.sessions = { ticker: ticker.id, quiet: quiet.id, plain: plainAgent.id };
     seeded.workspaces = { shared: shared.id, plain: folder.id };
+    if (seedRepo !== repo) {
+      // An older database also gets what a migration must carry over: a chat with history and a
+      // native resume id, a worktree, and a delegated task under it.
+      const chatFolder = join(state, "chats", "seeded");
+      await mkdir(chatFolder, { recursive: true });
+      const chat = database.registerWorkspace({
+        ...(await new GitWorkspaces().describe(chatFolder)),
+        chat: true,
+      });
+      database.updateWorkspace(chat.id, { name: "Seeded chat" });
+      database.appendChat(chat.id, [{ kind: "user", text: "Seeded question" }], "claude");
+      database.appendChat(chat.id, [{ kind: "agent", text: "Seeded answer", agentId: "claude" }]);
+      database.setNativeSession(quiet.id, { id: "seeded-native-id" });
+      const worktrees = new GitWorkspaces(join(state, "worktrees"));
+      const tree = database.registerWorkspace({
+        ...(await worktrees.create(project, "kairo/seeded")),
+        managed: true,
+      });
+      database.updateWorkspace(tree.id, { name: "Seeded worktree" });
+      const treeAgent = database.create(tree.id, "codex", "Worktree agent");
+      await mkdir(join(state, "chats", "child"));
+      const child = database.registerWorkspace({
+        ...(await new GitWorkspaces().describe(chatFolder)),
+        directory: join(state, "chats", "child"),
+        chat: true,
+        parentChatId: tree.id,
+      });
+      database.updateWorkspace(child.id, { name: "Seeded task" });
+      database.appendChat(child.id, [{ kind: "user", text: "Seeded task text" }], "claude");
+      seeded.sessions.worktree = treeAgent.id;
+      Object.assign(seeded.workspaces, { chat: chat.id, worktree: tree.id, child: child.id });
+    }
   }
   database.close();
 
@@ -349,6 +391,7 @@ const windowIndex = Number(flags.window ?? 0);
 if (!command || command === "help") {
   console.log(`Usage: node scripts/verify/control.mjs <command>
   launch                          start an isolated Kairo run (build first)
+    [--seed-from <checkout>]      seed the state with that checkout's build, to test a migration
   doctor                          read-only health check; run before driving
   status                          print the instance details
   windows                         list app windows

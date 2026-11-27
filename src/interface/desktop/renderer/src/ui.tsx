@@ -285,8 +285,8 @@ export function DesktopApp(): React.JSX.Element {
     const map = new Map<string, TaskWorkspace[]>();
     for (const path of state?.projects ?? []) map.set(path, []);
     for (const item of state?.workspaces ?? []) {
-      if (item.removedAt || item.archivedAt || item.chat) continue;
-      map.set(item.repositoryPath, [...(map.get(item.repositoryPath) ?? []), item]);
+      if (item.removedAt || item.archivedAt || !item.projectPath) continue;
+      map.set(item.projectPath, [...(map.get(item.projectPath) ?? []), item]);
     }
     for (const op of state?.operations ?? [])
       if (!op.workspaceId && op.phase !== "ready") {
@@ -296,12 +296,13 @@ export function DesktopApp(): React.JSX.Element {
   }, [state?.workspaces, state?.operations, state?.projects]);
   const chats = useMemo(
     () =>
-      (state?.workspaces ?? []).filter((item) => item.chat && !item.removedAt && !item.archivedAt),
+      (state?.workspaces ?? []).filter(
+        (item) => !item.projectPath && !item.removedAt && !item.archivedAt,
+      ),
     [state?.workspaces],
   );
   const archivedChats = useMemo(
-    () =>
-      (state?.workspaces ?? []).filter((item) => item.chat && item.archivedAt && !item.removedAt),
+    () => (state?.workspaces ?? []).filter((item) => item.archivedAt && !item.removedAt),
     [state?.workspaces],
   );
   const [settingsTab, setSettingsTab] = useState("general");
@@ -383,15 +384,14 @@ export function DesktopApp(): React.JSX.Element {
       offSessions();
     };
   }, [apply]);
-  // Opening Kairo lands on a chat in "This computer": the newest one, or a fresh Kairo chat.
+  // Opening Kairo lands on a chat: the one open last time, else the newest, else a fresh one.
   const landed = useRef(false);
   useEffect(() => {
     if (!state || landed.current) return;
     landed.current = true;
-    const newest = state.workspaces.find(
-      (item) => item.chat && !item.removedAt && !item.archivedAt && !item.unavailable,
-    );
-    if (newest && state.activeWorkspaceId === newest.id) return;
+    const open = (item: TaskWorkspace) => !item.removedAt && !item.archivedAt && !item.unavailable;
+    if (state.workspaces.some((item) => item.id === state.activeWorkspaceId && open(item))) return;
+    const newest = state.workspaces.find((item) => open(item) && !item.parentChatId);
     void action(async () =>
       newest ? window.kairo.selectWorkspace(newest.id) : window.kairo.createChat(),
     );
@@ -514,8 +514,8 @@ export function DesktopApp(): React.JSX.Element {
         const key = event.key.toLowerCase();
         if (key === "b") setSidebarOpen((value) => !value);
         else if (key === "n") {
-          if (workspace?.chat) newChat();
-          else setWorkspaceDialog(workspace?.repositoryPath ?? "");
+          if (workspace?.projectPath) setWorkspaceDialog(workspace.projectPath);
+          else newChat();
         } else {
           setContextTab(key === "e" ? "files" : "changes");
           setContextOpen(true);
@@ -545,8 +545,8 @@ export function DesktopApp(): React.JSX.Element {
     setPending(true);
     setError("");
     try {
-      if (!workspace) throw new Error("Select a workspace first.");
-      apply(await window.kairo.newSession(agentId, workspace.directory));
+      if (!workspace) throw new Error("Select a chat first.");
+      apply(await window.kairo.newSession(agentId, workspace.id));
       localStorage.setItem("kairo-last-agent", agentId);
       setNewOpen(false);
     } catch (cause) {
@@ -570,7 +570,7 @@ export function DesktopApp(): React.JSX.Element {
         className={`${kind === "sidebar" ? "sidebar-resize-handle" : "context-resize-handle"} ${resizing === kind ? "active" : ""}`}
         role="separator"
         tabIndex={0}
-        aria-label={`Resize ${kind === "sidebar" ? "sidebar" : "workspace panel"}`}
+        aria-label={`Resize ${kind === "sidebar" ? "sidebar" : "side panel"}`}
         aria-orientation="vertical"
         aria-valuemin={kind === "sidebar" ? 176 : 180}
         aria-valuemax={kind === "sidebar" ? 420 : 1000}
@@ -733,34 +733,33 @@ export function DesktopApp(): React.JSX.Element {
     return open?.length ? "idle" : "none";
   };
   const projectActions = (path: string): ContextAction[] => [
-    { label: "New workspace", disabled: pending, run: () => setWorkspaceDialog(path) },
+    { label: "New chat", disabled: pending, run: () => setWorkspaceDialog(path) },
     {
       label: "Delete project",
       disabled: pending,
       run: () => {
         const count =
           state?.workspaces.filter(
-            (item) => item.repositoryPath === path && !item.removedAt && !item.archivedAt,
+            (item) => item.projectPath === path && !item.removedAt && !item.archivedAt,
           ).length ?? 0;
         setConfirm({
           title: "Delete project?",
           description: count
-            ? `Delete ${name(path)} and its ${count} ${count === 1 ? "workspace" : "workspaces"}. Terminals close and worktree folders are removed, and Git refuses while a worktree has uncommitted files or unmerged commits. Shared project folders stay on disk.`
+            ? `Delete ${name(path)} and its ${count} ${count === 1 ? "chat" : "chats"}. Terminals close and worktree folders are removed, and Git refuses while a worktree has uncommitted files or unmerged commits. The project folder stays on disk.`
             : `Remove ${name(path)} from Kairo. Its folder stays on disk.`,
           action: () => window.kairo.removeProject(path).then(apply),
         });
       },
     },
   ];
-  const isChat = (item: TaskWorkspace) => !!item.chat;
   const deleteWorkspace = (item: TaskWorkspace) =>
     setConfirm({
-      title: isChat(item) ? "Delete chat?" : "Delete workspace?",
-      description: isChat(item)
-        ? "Close its terminals and delete this chat with its scratch folder. This cannot be undone."
+      title: "Delete chat?",
+      description: !item.projectPath
+        ? "Close its terminals and delete this chat with its private folder. This cannot be undone."
         : item.managed
-          ? "Close its terminals and remove this worktree folder. Git keeps the branch and refuses removal while uncommitted files or unmerged commits remain."
-          : "Close its terminals and remove this workspace from Kairo. The folder stays on disk.",
+          ? "Close its terminals, delete this chat and remove its worktree folder. Git keeps the branch and refuses removal while uncommitted files or unmerged commits remain."
+          : "Close its terminals and delete this chat. The project folder stays on disk.",
       action: () => window.kairo.deleteWorkspace(item.id).then(apply),
     });
   /** Rename, pin, archive and delete are shared by the row menu and the command palette. */
@@ -782,9 +781,9 @@ export function DesktopApp(): React.JSX.Element {
         disabled: pending,
         run: () =>
           setConfirm({
-            title: "Archive workspace?",
+            title: "Archive chat?",
             description:
-              "Close this workspace’s terminals and hide it. Files, branches, and agent session identities are kept. Restore it from Settings.",
+              "Close this chat’s terminals and hide it. Files, branches, and agent session identities are kept. Restore it from Settings.",
             action: () => window.kairo.archiveWorkspace(item.id).then(apply),
           }),
       },
@@ -1039,7 +1038,7 @@ export function DesktopApp(): React.JSX.Element {
                 <HomeScreen
                   pending={pending}
                   chatId={owner.id}
-                  location={isChat(owner) ? "This computer" : name(owner.repositoryPath)}
+                  location={owner.projectPath ? name(owner.projectPath) : "This computer"}
                   agents={installedAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
                   recents={recentsFor(owner.id)}
                   onOpenRecent={(id) => void chooseWorkspace(id)}
@@ -1176,7 +1175,7 @@ export function DesktopApp(): React.JSX.Element {
                         void chooseWorkspace(operation.workspaceId!);
                       }}
                     >
-                      Open workspace
+                      Open chat
                     </Button>
                   )}
                 </div>
@@ -1186,7 +1185,7 @@ export function DesktopApp(): React.JSX.Element {
               <HomeScreen
                 pending={pending}
                 chatId={workspace.id}
-                location={isChat(workspace) ? "This computer" : name(workspace.repositoryPath)}
+                location={workspace.projectPath ? name(workspace.projectPath) : "This computer"}
                 agents={installedAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
                 recents={recentsFor(workspace.id)}
                 onOpenRecent={(id) => void chooseWorkspace(id)}
@@ -1215,21 +1214,21 @@ export function DesktopApp(): React.JSX.Element {
                   <KairoLogo className="welcome-logo" />
                   <h1>
                     {workspace?.archivedAt
-                      ? "Workspace archived"
+                      ? "Chat archived"
                       : current
                         ? "Agent terminal stopped"
                         : workspace
                           ? "Start an agent session"
-                          : "Choose a workspace"}
+                          : "Choose a chat"}
                   </h1>
                   <p>
                     {workspace?.archivedAt
-                      ? "Restore this workspace to open its agent and terminal tabs. Your files and session history are kept."
+                      ? "Restore this chat to open its agent and terminal tabs. Your files and session history are kept."
                       : current
-                        ? "Your workspace and session association are saved."
+                        ? "This chat and its agent session are saved."
                         : workspace
                           ? "Choose an installed agent and work in its terminal inside Kairo."
-                          : "Pick one in the sidebar, or press + beside a project to create one."}
+                          : "Pick one in the sidebar, or start a new chat."}
                   </p>
                   {workspace && (
                     <Button
@@ -1247,7 +1246,7 @@ export function DesktopApp(): React.JSX.Element {
                       }
                     >
                       {workspace?.archivedAt
-                        ? "Restore workspace"
+                        ? "Restore chat"
                         : current
                           ? "Open agent terminal"
                           : "New agent session"}
@@ -1334,7 +1333,7 @@ export function DesktopApp(): React.JSX.Element {
           : 0;
 
     const lastAt = workspaceActivityAt(item);
-    const projectLabel = item.chat ? undefined : name(item.repositoryPath);
+    const projectLabel = item.projectPath ? name(item.projectPath) : undefined;
     const branchLabel = item.branch ?? (item.kind === "worktree" ? "worktree" : undefined);
     const showFooter = !!branchLabel || orderedAgents.length > 0;
 
@@ -1442,24 +1441,27 @@ export function DesktopApp(): React.JSX.Element {
           ...workspaceCommands(workspace)
             .filter((command) => !command.disabled)
             .map((command) => ({
-              label: `${command.label} workspace`,
+              label: `${command.label} chat`,
               detail: workspace.name ?? workspace.branch ?? name(workspace.directory),
               run: command.run,
             })),
-          ...(workspace.chat
-            ? []
-            : [
+          ...(workspace.projectPath
+            ? [
                 {
                   label: "Project setup",
-                  detail: `Setup script and files to copy · ${name(workspace.repositoryPath)}`,
-                  run: () => setProjectSettings(workspace.repositoryPath),
+                  detail: `Setup script and files to copy · ${name(workspace.projectPath)}`,
+                  run: () => setProjectSettings(workspace.projectPath),
                 },
-              ]),
+              ]
+            : []),
         ]
       : []),
-    workspace?.chat
-      ? { label: "New chat", run: newChat }
-      : { label: "New workspace", run: () => setWorkspaceDialog(workspace?.repositoryPath ?? "") },
+    workspace?.projectPath
+      ? {
+          label: `New chat in ${name(workspace.projectPath)}`,
+          run: () => setWorkspaceDialog(workspace.projectPath),
+        }
+      : { label: "New chat", run: newChat },
     { label: "Open project folder", run: () => void action(() => window.kairo.openWorkspace()) },
     { label: "Settings", run: () => setSettings(true) },
     {
@@ -1605,7 +1607,7 @@ export function DesktopApp(): React.JSX.Element {
               onClosePanel={() => setContextOpen(false)}
             />
           )}
-          <Suspense fallback={<p className="empty-small">Loading workspace…</p>}>
+          <Suspense fallback={<p className="empty-small">Loading…</p>}>
             {contextTab === "terminal" ? null : contextTab === "background" ? (
               <BackgroundPanel
                 key={workspace.id}
@@ -1649,7 +1651,6 @@ export function DesktopApp(): React.JSX.Element {
         archived={archived}
         archivedChats={archivedChats}
         pending={pending}
-        isChat={isChat}
         run={action}
         apply={apply}
         confirm={setConfirm}
@@ -1697,7 +1698,7 @@ export function DesktopApp(): React.JSX.Element {
       {newOpen && (
         <NewSessionDialog
           workspace={workspace}
-          isChat={!!workspace?.chat}
+          isChat={!workspace?.projectPath}
           runningAgents={runningAgents}
           picker={agentPicker()}
           error={error}
@@ -1711,14 +1712,14 @@ export function DesktopApp(): React.JSX.Element {
           onClose={() => setNewOpen(false)}
           onSeparateWorkspace={() => {
             setNewOpen(false);
-            if (workspace) setWorkspaceDialog(workspace.repositoryPath);
+            if (workspace?.projectPath) setWorkspaceDialog(workspace.projectPath);
           }}
           onOpen={() => void create()}
         />
       )}
       {rename && (
         <RenameDialog
-          noun={rename.terminal ? "terminal" : rename.workspace ? "workspace" : "session"}
+          noun={rename.terminal ? "terminal" : rename.workspace ? "chat" : "session"}
           value={rename.title}
           pending={pending}
           onChange={(title) => setRename({ ...rename, title })}

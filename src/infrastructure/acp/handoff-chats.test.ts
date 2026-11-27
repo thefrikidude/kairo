@@ -19,12 +19,10 @@ async function setup() {
   const store = await SqliteTerminalSessionStore.open(join(dir, "kairo.sqlite"));
   const directory = join(dir, "chat");
   mkdirSync(directory);
-  const chat = store.registerWorkspace({
-    repositoryPath: dir,
+  const chat = store.addChat({
     directory,
     kind: "folder",
     managed: false,
-    chat: true,
     name: "chat",
   });
   const chats = new AcpChats({

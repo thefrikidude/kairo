@@ -30,7 +30,8 @@ git(["config", "user.email", "fixture@example.test"]);
 git(["add", "."]);
 git(["commit", "-m", "Initial"]);
 const store = await SqliteTerminalSessionStore.open(join(state, "sessions.sqlite"));
-const workspace = store.registerWorkspace(await new GitWorkspaces().describe(project));
+const description = await new GitWorkspaces().describe(project);
+const workspace = store.addChat({ ...description, projectPath: description.repositoryPath });
 store.setActiveWorkspace(workspace.id);
 store.close();
 for (const id of ["codex", "opencode"]) {

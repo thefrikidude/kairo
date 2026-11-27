@@ -1,9 +1,15 @@
-import { basename } from "node:path";
-import type { ProjectPreferences, WorkspaceOperation } from "../../domain/task-workspace.js";
+import { realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import type {
+  ChatPlacement,
+  FolderDescription,
+  ProjectPreferences,
+  TaskWorkspace,
+  WorkspaceOperation,
+} from "../../domain/task-workspace.js";
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import type { Host, RemoteWorkspaceSummary } from "../../domain/host.js";
-import type { TaskWorkspace } from "../../domain/task-workspace.js";
 import type {
   ChatCommand,
   ChatConfigOption,
@@ -15,239 +21,127 @@ import type { DelegatedTask, TaskStatus } from "../../domain/delegation.js";
 import type { NativeAgentSession, TerminalSession } from "../../domain/terminal-agent.js";
 import { agentDefinition, normalizeNativeSession } from "../agents/terminal-agent-catalog.js";
 import { databasePath, ensureStateDir } from "../filesystem/platform-paths.js";
+import { migrateToVersion12 } from "./workspace-migrations.js";
+
+/** The schema version this code writes; see the numbered migrations in `open`. */
+export const SCHEMA_VERSION = 13;
+
+const userVersion = (db: Database.Database) =>
+  db.pragma("user_version", { simple: true }) as number;
+
+/**
+ * Copies an existing database before a migration changes it, so a bad migration can be undone by
+ * hand. `VACUUM INTO` writes one consistent file that includes what is still in the WAL.
+ */
+function backUpBeforeMigrating(db: Database.Database, file: string): string | undefined {
+  if (file === ":memory:" || file === "") return undefined;
+  const version = userVersion(db);
+  if (version >= SCHEMA_VERSION) return undefined;
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").get()) return undefined;
+  const target = `${file}.backup-v${version}-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+  db.prepare("VACUUM INTO ?").run(target);
+  return target;
+}
+
+/** Chats with no project live in folders under `chats` next to the database. */
+function chatsRootFor(file: string): string[] {
+  const root = join(dirname(file), "chats");
+  try {
+    return [root, realpathSync(root)];
+  } catch {
+    return [root, root];
+  }
+}
 
 /** Terminal metadata is durable; PTY handles and vendor conversations are owned elsewhere. */
 export class SqliteTerminalSessionStore {
   private constructor(private readonly db: Database.Database) {}
   static async open(path?: string): Promise<SqliteTerminalSessionStore> {
     if (!path) await ensureStateDir();
-    const db = new Database(path ?? databasePath());
+    const file = path ?? databasePath();
+    const db = new Database(file);
     try {
       db.pragma("journal_mode=WAL");
-      db.exec(`CREATE TABLE IF NOT EXISTS desktop_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS task_workspaces (
-          id TEXT PRIMARY KEY, repository_path TEXT NOT NULL, directory TEXT NOT NULL UNIQUE,
-          kind TEXT NOT NULL, branch TEXT, base_commit TEXT, managed INTEGER NOT NULL DEFAULT 0,
-          created_at INTEGER NOT NULL, removed_at INTEGER
-        );
-        CREATE TABLE IF NOT EXISTS terminal_sessions (
-          id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES task_workspaces(id),
-          agent_id TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL,
-          updated_at INTEGER NOT NULL, archived_at INTEGER, native_session_json TEXT
-        );
-        CREATE INDEX IF NOT EXISTS terminal_sessions_workspace ON terminal_sessions(workspace_id);
-        CREATE TABLE IF NOT EXISTS desktop_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
-      if (
-        !(db.prepare("PRAGMA table_info(terminal_sessions)").all() as { name: string }[]).some(
-          (column) => column.name === "last_started_at",
-        )
-      )
-        db.exec("ALTER TABLE terminal_sessions ADD COLUMN last_started_at INTEGER");
-      const columns = new Set(
-        (db.prepare("PRAGMA table_info(task_workspaces)").all() as { name: string }[]).map(
-          (c) => c.name,
-        ),
-      );
-      for (const [column, type] of Object.entries({
-        name: "TEXT",
-        pinned: "INTEGER DEFAULT 0",
-        archived_at: "INTEGER",
-        last_tab: "TEXT",
-        unavailable: "INTEGER DEFAULT 0",
-      }))
-        if (!columns.has(column))
-          db.exec(`ALTER TABLE task_workspaces ADD COLUMN ${column} ${type}`);
-      db.exec(`CREATE TABLE IF NOT EXISTS workspace_projects (repository_path TEXT PRIMARY KEY, preferences_json TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS workspace_operations (id TEXT PRIMARY KEY, operation_json TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS registered_projects (repository_path TEXT PRIMARY KEY, added_at INTEGER NOT NULL);`);
-      for (const row of db
-        .prepare("SELECT id, branch, directory FROM task_workspaces WHERE name IS NULL")
-        .all() as { id: string; branch?: string; directory: string }[])
-        db.prepare("UPDATE task_workspaces SET name=? WHERE id=?").run(
-          row.branch || basename(row.directory),
-          row.id,
-        );
-      // Explicitly requested reset. Runs once; never deletes terminal sessions or worktrees.
-      if (!db.prepare("SELECT 1 FROM desktop_migrations WHERE name=?").get("terminal-desktop-v1")) {
-        db.transaction(() => {
-          for (const table of [
-            "evaluation_baselines",
-            "evaluation_attempts",
-            "evaluation_runs",
-            "repair_attempts",
-            "task_events",
-            "context_checkpoints",
-            "repository_profiles",
-            "tool_events",
-            "messages",
-            "tasks",
-            "sessions",
-            "schema_version",
-          ]) {
-            db.exec(`DROP TABLE IF EXISTS ${table}`);
-          }
-          db.prepare("INSERT INTO desktop_migrations(name, applied_at) VALUES (?, ?)").run(
-            "terminal-desktop-v1",
-            Date.now(),
-          );
-        })();
-      }
-      // Later changes are numbered; everything above is the idempotent baseline for older databases.
-      if ((db.pragma("user_version", { simple: true }) as number) < 2) {
-        db.transaction(() => {
-          db.exec(`ALTER TABLE terminal_sessions ADD COLUMN transport TEXT NOT NULL DEFAULT 'pty';
-            ALTER TABLE terminal_sessions ADD COLUMN delegated_from TEXT;
-            ALTER TABLE task_workspaces ADD COLUMN chat INTEGER NOT NULL DEFAULT 0;
-            CREATE TABLE chat_threads (workspace_id TEXT PRIMARY KEY, agent_id TEXT);
-            CREATE TABLE chat_events (
-              workspace_id TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL, kind TEXT NOT NULL,
-              text TEXT NOT NULL, agent_id TEXT, created_at INTEGER NOT NULL,
-              PRIMARY KEY (workspace_id, seq)
-            );`);
-          db.pragma("user_version = 2");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 3) {
-        db.transaction(() => {
-          // What an agent needs to carry on a chat after a restart: its own session id, and the
-          // settings (model and so on) the user picked.
-          db.exec(`ALTER TABLE chat_threads ADD COLUMN acp_session_id TEXT;
-            ALTER TABLE chat_threads ADD COLUMN acp_agent_id TEXT;
-            ALTER TABLE chat_threads ADD COLUMN config_json TEXT;`);
-          db.pragma("user_version = 3");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 4) {
-        db.transaction(() => {
-          // Slash commands an agent offered last time, so a chat can show them before its agent
-          // has started. `directory` is empty for the agent-wide copy.
-          db.exec(`CREATE TABLE agent_commands (
-              agent_id TEXT NOT NULL, directory TEXT NOT NULL, commands_json TEXT NOT NULL,
-              updated_at INTEGER NOT NULL, PRIMARY KEY (agent_id, directory)
-            );`);
-          db.pragma("user_version = 4");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 5) {
-        db.transaction(() => {
-          // An orchestrator chat hands work to child chats. `request_id` is unique per parent so a
-          // request that is retried finds the task it already made.
-          db.exec(`ALTER TABLE task_workspaces ADD COLUMN parent_chat_id TEXT;
-            CREATE TABLE delegated_tasks (
-              id TEXT PRIMARY KEY, parent_chat_id TEXT NOT NULL, child_chat_id TEXT NOT NULL,
-              role TEXT, title TEXT NOT NULL, status TEXT NOT NULL, request_id TEXT,
-              work_directory TEXT NOT NULL, summary TEXT, created_at INTEGER NOT NULL,
-              finished_at INTEGER
-            );
-            CREATE UNIQUE INDEX delegated_tasks_request
-              ON delegated_tasks(parent_chat_id, request_id) WHERE request_id IS NOT NULL;
-            CREATE INDEX delegated_tasks_child ON delegated_tasks(child_chat_id);`);
-          db.pragma("user_version = 5");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 6) {
-        db.transaction(() => {
-          // The settings (model, mode, ...) an agent offered at its last start, so a chat can show
-          // its pickers before the agent process has started.
-          db.exec(`CREATE TABLE agent_config (
-              agent_id TEXT PRIMARY KEY, config_json TEXT NOT NULL, updated_at INTEGER NOT NULL
-            );`);
-          db.pragma("user_version = 6");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 7) {
-        db.transaction(() => {
-          // Each tool call an agent makes, merged into one record. The chat keeps one `tool_call`
-          // event per call (so history stays ordered) and links to this record by call id.
-          db.exec(`ALTER TABLE chat_events ADD COLUMN tool_call_id TEXT;
-            CREATE TABLE chat_tool_calls (
-              workspace_id TEXT NOT NULL, tool_call_id TEXT NOT NULL, parent_id TEXT, name TEXT,
-              kind TEXT, title TEXT, description TEXT, command TEXT, status TEXT NOT NULL,
-              output TEXT, background INTEGER NOT NULL DEFAULT 0, output_file TEXT, exit_code INTEGER,
-              started_at INTEGER NOT NULL, finished_at INTEGER, ended_at INTEGER,
-              PRIMARY KEY (workspace_id, tool_call_id)
-            );`);
-          db.pragma("user_version = 7");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 8) {
-        db.transaction(() => {
-          // The model and effort a user last picked for each agent; a new chat starts with them.
-          db.exec(`CREATE TABLE agent_choices (
-              agent_id TEXT NOT NULL, config_id TEXT NOT NULL, value TEXT NOT NULL,
-              PRIMARY KEY (agent_id, config_id)
-            );`);
-          db.pragma("user_version = 8");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 9) {
-        db.transaction(() => {
-          // Each agent keeps its own conversation in a chat, so switching back can resume it.
-          // chat_handoffs records what was told to an agent about the others' turns; up_to_seq is
-          // how far the journal had been passed on.
-          db.exec(`CREATE TABLE chat_agent_sessions (
-              workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, session_id TEXT NOT NULL,
-              PRIMARY KEY (workspace_id, agent_id)
-            );
-            CREATE TABLE chat_handoffs (
-              workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, up_to_seq INTEGER NOT NULL,
-              strategy TEXT NOT NULL, items INTEGER NOT NULL, omitted INTEGER NOT NULL,
-              delivered_at INTEGER NOT NULL
-            );
-            CREATE INDEX chat_handoffs_by_agent ON chat_handoffs(workspace_id, agent_id);
-            INSERT INTO chat_agent_sessions(workspace_id, agent_id, session_id)
-              SELECT workspace_id, acp_agent_id, acp_session_id FROM chat_threads
-              WHERE acp_agent_id IS NOT NULL AND acp_session_id IS NOT NULL;`);
-          db.pragma("user_version = 9");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 10) {
-        db.transaction(() => {
-          // Which host's daemon owns a workspace; every workspace so far lives on this computer.
-          db.exec(`ALTER TABLE task_workspaces ADD COLUMN host_id TEXT NOT NULL DEFAULT 'local'`);
-          db.pragma("user_version = 10");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 11) {
-        db.transaction(() => {
-          // The machines this app talks to, and a cache of the workspaces on each (docs/internals/remote-boxes.md).
-          // Workspaces name a host through host_id, which is not a foreign key because SQLite
-          // cannot add one to an existing table; "local" is always here. A remote daemon runs the
-          // same code, so it also gets these tables, unused.
-          db.exec(`CREATE TABLE hosts (
-              id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL
-            );
-            CREATE TABLE remote_workspaces (
-              host_id TEXT NOT NULL REFERENCES hosts(id), id TEXT NOT NULL, name TEXT NOT NULL,
-              branch TEXT, last_active_at INTEGER, PRIMARY KEY (host_id, id)
-            );`);
-          db.prepare(
-            "INSERT INTO hosts(id, name, kind, created_at) VALUES ('local', ?, 'local', ?)",
-          ).run("This computer", Date.now());
-          db.pragma("user_version = 11");
-        })();
-      }
-      if ((db.pragma("user_version", { simple: true }) as number) < 12) {
-        db.transaction(() => {
-          // Which agents have written to each chat and how recently, kept up to date on append so
-          // the chat overview does not have to group the whole journal on every refresh.
-          // IF NOT EXISTS and OR REPLACE keep this safe on a database whose version was rolled back.
-          db.exec(`CREATE TABLE IF NOT EXISTS chat_event_agents (
-              workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, last_seq INTEGER NOT NULL,
-              PRIMARY KEY (workspace_id, agent_id)
-            );
-            INSERT OR REPLACE INTO chat_event_agents(workspace_id, agent_id, last_seq)
-              SELECT workspace_id, agent_id, MAX(seq) FROM chat_events
-              WHERE agent_id IS NOT NULL GROUP BY workspace_id, agent_id;`);
-          db.pragma("user_version = 12");
-        })();
-      }
+      backUpBeforeMigrating(db, file);
+      // Everything up to version 12 describes the older workspace tables, which version 13
+      // replaces; a database already past it skips all of it.
+      if (userVersion(db) < SCHEMA_VERSION) migrateToVersion12(db);
+      if (userVersion(db) < SCHEMA_VERSION)
+        SqliteTerminalSessionStore.migrateToChats(db, chatsRootFor(file));
       db.pragma("foreign_keys=ON");
       return new SqliteTerminalSessionStore(db);
     } catch (error) {
       db.close();
       throw error;
     }
+  }
+  /**
+   * Version 13: projects hold chats, and every workspace becomes one chat. A chat's folder is no
+   * longer unique, so several chats can share a project folder. Ids are kept, so chat history,
+   * terminal sessions and saved agent sessions stay attached (docs/internals/projects-and-chats.md).
+   */
+  private static migrateToChats(db: Database.Database, chatsRoot: string[]): void {
+    db.transaction(() => {
+      db.exec(`CREATE TABLE chats (
+          id TEXT PRIMARY KEY, host_id TEXT NOT NULL DEFAULT 'local', project_path TEXT,
+          directory TEXT NOT NULL, kind TEXT NOT NULL, branch TEXT, base_commit TEXT,
+          managed INTEGER NOT NULL DEFAULT 0, name TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
+          archived_at INTEGER, last_tab TEXT, unavailable INTEGER NOT NULL DEFAULT 0,
+          parent_chat_id TEXT, created_at INTEGER NOT NULL, removed_at INTEGER
+        );
+        CREATE INDEX chats_directory ON chats(directory);
+        CREATE INDEX chats_project ON chats(project_path);`);
+      // A workspace flagged as a chat, or one made before the flag existed (it lives under the
+      // chats folder), has no project; any other workspace belongs to its repository's project.
+      db.prepare(
+        `INSERT INTO chats(id, host_id, project_path, directory, kind, branch, base_commit, managed,
+           name, pinned, archived_at, last_tab, unavailable, parent_chat_id, created_at, removed_at)
+         SELECT id, host_id,
+           CASE WHEN chat=1 OR repository_path IN (?, ?) THEN NULL ELSE repository_path END,
+           directory, kind, branch, base_commit, managed, COALESCE(name, directory),
+           COALESCE(pinned, 0), archived_at, last_tab, COALESCE(unavailable, 0), parent_chat_id,
+           created_at, removed_at
+         FROM task_workspaces`,
+      ).run(chatsRoot[0], chatsRoot[1]);
+      // A task that shared its parent's folder had a private folder of its own; it now belongs to
+      // its parent's project, so it is listed with it.
+      db.exec(`UPDATE chats SET project_path =
+          (SELECT parent.project_path FROM chats parent WHERE parent.id = chats.parent_chat_id)
+        WHERE parent_chat_id IS NOT NULL AND project_path IS NULL;
+        CREATE TABLE terminal_sessions_v13 (
+          id TEXT PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id), agent_id TEXT NOT NULL,
+          title TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+          archived_at INTEGER, native_session_json TEXT, last_started_at INTEGER,
+          transport TEXT NOT NULL DEFAULT 'pty', delegated_from TEXT
+        );
+        INSERT INTO terminal_sessions_v13(id, chat_id, agent_id, title, created_at, updated_at,
+            archived_at, native_session_json, last_started_at, transport, delegated_from)
+          SELECT id, workspace_id, agent_id, title, created_at, updated_at, archived_at,
+            native_session_json, last_started_at, transport, delegated_from
+          FROM terminal_sessions;
+        DROP TABLE terminal_sessions;
+        DROP TABLE task_workspaces;
+        ALTER TABLE terminal_sessions_v13 RENAME TO terminal_sessions;
+        CREATE INDEX terminal_sessions_chat ON terminal_sessions(chat_id);
+        ALTER TABLE chat_threads RENAME COLUMN workspace_id TO chat_id;
+        ALTER TABLE chat_events RENAME COLUMN workspace_id TO chat_id;
+        ALTER TABLE chat_tool_calls RENAME COLUMN workspace_id TO chat_id;
+        ALTER TABLE chat_agent_sessions RENAME COLUMN workspace_id TO chat_id;
+        ALTER TABLE chat_handoffs RENAME COLUMN workspace_id TO chat_id;
+        ALTER TABLE chat_event_agents RENAME COLUMN workspace_id TO chat_id;
+        ALTER TABLE remote_workspaces RENAME TO remote_chats;
+        ALTER TABLE registered_projects RENAME TO projects;
+        ALTER TABLE projects RENAME COLUMN repository_path TO path;
+        ALTER TABLE projects ADD COLUMN host_id TEXT NOT NULL DEFAULT 'local';
+        INSERT OR IGNORE INTO projects(path, added_at)
+          SELECT project_path, MIN(created_at) FROM chats
+          WHERE project_path IS NOT NULL AND removed_at IS NULL GROUP BY project_path;
+        ALTER TABLE workspace_projects RENAME TO project_settings;
+        ALTER TABLE project_settings RENAME COLUMN repository_path TO project_path;
+        ALTER TABLE workspace_operations RENAME TO worktree_preparations;
+        UPDATE desktop_state SET key='active_chat' WHERE key='active_workspace';`);
+      db.pragma("user_version = 13");
+    })();
   }
   close(): void {
     this.db.close();
@@ -274,9 +168,9 @@ export class SqliteTerminalSessionStore {
   /** Swaps one host's cached list for the live one its daemon just reported. */
   replaceRemoteWorkspaces(hostId: string, items: Omit<RemoteWorkspaceSummary, "hostId">[]): void {
     this.db.transaction(() => {
-      this.db.prepare("DELETE FROM remote_workspaces WHERE host_id=?").run(hostId);
+      this.db.prepare("DELETE FROM remote_chats WHERE host_id=?").run(hostId);
       const insert = this.db.prepare(
-        "INSERT INTO remote_workspaces(host_id, id, name, branch, last_active_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO remote_chats(host_id, id, name, branch, last_active_at) VALUES (?, ?, ?, ?, ?)",
       );
       for (const item of items) {
         insert.run(hostId, item.id, item.name, item.branch ?? null, item.lastActiveAt ?? null);
@@ -285,7 +179,7 @@ export class SqliteTerminalSessionStore {
   }
   remoteWorkspaces(hostId: string): RemoteWorkspaceSummary[] {
     const rows = this.db
-      .prepare("SELECT * FROM remote_workspaces WHERE host_id=? ORDER BY rowid")
+      .prepare("SELECT * FROM remote_chats WHERE host_id=? ORDER BY rowid")
       .all(hostId) as Record<string, unknown>[];
     return rows.map((row) => ({
       id: String(row.id),
@@ -295,101 +189,107 @@ export class SqliteTerminalSessionStore {
       ...(row.last_active_at == null ? {} : { lastActiveAt: Number(row.last_active_at) }),
     }));
   }
-  registerWorkspace(input: Omit<TaskWorkspace, "id" | "createdAt" | "removedAt">): TaskWorkspace {
-    let previous = this.workspaces(true).find((item) => item.directory === input.directory);
-    if (previous?.removedAt) {
-      if (previous.managed) throw new Error("This workspace was removed. Choose another folder.");
-      // Unmanaged folders are only unlisted when their project is deleted, so adding the
-      // project again may bring the same folder back.
-      this.db.prepare("UPDATE task_workspaces SET removed_at=NULL WHERE id=?").run(previous.id);
-      previous = { ...previous, removedAt: undefined, archivedAt: undefined };
-    }
-    const workspace: TaskWorkspace = {
-      ...previous,
-      ...input,
-      // Every workspace is local until hosts exist; a caller cannot choose one yet.
-      hostId: previous?.hostId ?? "local",
-      name: previous?.name ?? input.name ?? input.branch ?? basename(input.directory),
-      id: previous?.id ?? `ws-${randomUUID()}`,
-      createdAt: previous?.createdAt ?? Date.now(),
-      managed: previous?.managed || input.managed,
-      baseCommit: previous?.baseCommit ?? input.baseCommit,
+  /** Adds a new chat. Its folder may already hold other chats; each chat is its own row. */
+  addChat(input: ChatPlacement): TaskWorkspace {
+    const chat: TaskWorkspace = {
+      id: `chat-${randomUUID()}`,
+      projectPath: input.projectPath,
+      directory: input.directory,
+      kind: input.kind,
+      branch: input.branch,
+      baseCommit: input.baseCommit,
+      managed: input.managed,
+      // Every chat is local until hosts exist; a caller cannot choose one yet.
+      hostId: "local",
+      name: input.name?.trim() || input.branch || basename(input.directory),
+      parentChatId: input.parentChatId,
+      createdAt: Date.now(),
     };
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO chats(id, host_id, project_path, directory, kind, branch, base_commit, managed,
+             name, parent_chat_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          chat.id,
+          chat.hostId,
+          chat.projectPath ?? null,
+          chat.directory,
+          chat.kind,
+          chat.branch ?? null,
+          chat.baseCommit ?? null,
+          chat.managed ? 1 : 0,
+          chat.name,
+          chat.parentChatId ?? null,
+          chat.createdAt,
+        );
+      // A chat's project is always one the user can see, even if it was never added by hand.
+      if (chat.projectPath) this.registerProject(chat.projectPath);
+    })();
+    return chat;
+  }
+  /**
+   * Records what Git now says about a chat's folder (its branch can change under it). The chat's
+   * project and the commit its review starts from stay as they were.
+   */
+  refreshChat(id: string, description: FolderDescription): TaskWorkspace {
+    const previous = this.workspace(id);
+    if (!previous || previous.removedAt) throw new Error("Chat not found.");
     this.db
       .prepare(
-        `INSERT INTO task_workspaces(id, repository_path, directory, kind, branch, base_commit, managed, host_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(directory) DO UPDATE SET repository_path=excluded.repository_path, kind=excluded.kind, branch=excluded.branch, base_commit=excluded.base_commit, managed=excluded.managed`,
+        "UPDATE chats SET directory=?, kind=?, branch=?, base_commit=COALESCE(base_commit, ?) WHERE id=?",
       )
       .run(
-        workspace.id,
-        workspace.repositoryPath,
-        workspace.directory,
-        workspace.kind,
-        workspace.branch ?? null,
-        workspace.baseCommit ?? null,
-        workspace.managed ? 1 : 0,
-        workspace.hostId,
-        workspace.createdAt,
+        description.directory,
+        description.kind,
+        description.branch ?? null,
+        description.baseCommit ?? null,
+        id,
       );
-    this.db
-      .prepare("UPDATE task_workspaces SET name=?, chat=?, parent_chat_id=? WHERE id=?")
-      .run(workspace.name, workspace.chat ? 1 : 0, workspace.parentChatId ?? null, workspace.id);
-    return workspace;
+    return this.workspace(id)!;
   }
-  /** Canonicalize legacy aliases without changing physical ownership or native session identity. */
-  reconcileWorkspace(
-    id: string,
-    input: Omit<TaskWorkspace, "id" | "createdAt" | "removedAt">,
-  ): TaskWorkspace {
-    return this.db.transaction(() => {
-      const previous = this.workspace(id);
-      if (!previous || previous.removedAt) throw new Error("Workspace not found.");
-      const target = this.workspaces().find((item) => item.directory === input.directory);
-      if (target && target.id !== id) {
-        this.db
-          .prepare("UPDATE terminal_sessions SET workspace_id=? WHERE workspace_id=?")
-          .run(target.id, id);
-        this.db.prepare("DELETE FROM task_workspaces WHERE id=?").run(id);
-      } else {
-        this.db
-          .prepare("UPDATE task_workspaces SET directory=? WHERE id=?")
-          .run(input.directory, id);
-      }
-      return this.registerWorkspace({
-        ...input,
-        managed: previous.managed || input.managed,
-        baseCommit: previous.baseCommit ?? input.baseCommit,
-      });
-    })();
+  /** The chat a Kairo-made worktree was registered for, if it was. */
+  managedChat(directory: string): TaskWorkspace | undefined {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM chats WHERE directory=? AND managed=1 AND removed_at IS NULL ORDER BY created_at LIMIT 1",
+      )
+      .get(directory) as Record<string, unknown> | undefined;
+    return row ? this.chatRow(row) : undefined;
   }
   workspace(id: string): TaskWorkspace | undefined {
-    return this.workspaces(true).find((workspace) => workspace.id === id);
+    const row = this.db.prepare("SELECT * FROM chats WHERE id=?").get(id) as
+      Record<string, unknown> | undefined;
+    return row ? this.chatRow(row) : undefined;
   }
   workspaces(includeRemoved = false): TaskWorkspace[] {
     const rows = this.db
       .prepare(
-        `SELECT * FROM task_workspaces ${includeRemoved ? "" : "WHERE removed_at IS NULL"} ORDER BY created_at DESC`,
+        `SELECT * FROM chats ${includeRemoved ? "" : "WHERE removed_at IS NULL"} ORDER BY created_at DESC, rowid DESC`,
       )
       .all() as Record<string, unknown>[];
-    return rows.map((row) => ({
-      name: String(row.name),
-      pinned: Boolean(row.pinned),
-      archivedAt: row.archived_at == null ? undefined : Number(row.archived_at),
-      lastTab: row.last_tab == null ? undefined : String(row.last_tab),
-      unavailable: Boolean(row.unavailable),
-      chat: Boolean(row.chat),
-      parentChatId: row.parent_chat_id == null ? undefined : String(row.parent_chat_id),
+    return rows.map((row) => this.chatRow(row));
+  }
+  private chatRow(row: Record<string, unknown>): TaskWorkspace {
+    return {
       id: String(row.id),
-      repositoryPath: String(row.repository_path),
+      projectPath: row.project_path == null ? undefined : String(row.project_path),
       directory: String(row.directory),
       kind: row.kind as TaskWorkspace["kind"],
       branch: row.branch == null ? undefined : String(row.branch),
       baseCommit: row.base_commit == null ? undefined : String(row.base_commit),
       managed: Boolean(row.managed),
       hostId: String(row.host_id),
+      name: String(row.name),
+      pinned: Boolean(row.pinned),
+      archivedAt: row.archived_at == null ? undefined : Number(row.archived_at),
+      lastTab: row.last_tab == null ? undefined : String(row.last_tab),
+      unavailable: Boolean(row.unavailable),
+      parentChatId: row.parent_chat_id == null ? undefined : String(row.parent_chat_id),
       createdAt: Number(row.created_at),
       removedAt: row.removed_at == null ? undefined : Number(row.removed_at),
-    }));
+    };
   }
   updateWorkspace(
     id: string,
@@ -401,7 +301,7 @@ export class SqliteTerminalSessionStore {
       unavailable?: boolean;
     },
   ): void {
-    if (!this.workspace(id)) throw new Error("Workspace not found.");
+    if (!this.workspace(id)) throw new Error("Chat not found.");
     if (changes.name !== undefined) this.title(changes.name);
     const columns = {
       name: "name",
@@ -415,7 +315,7 @@ export class SqliteTerminalSessionStore {
         const value = changes[key];
         if (value !== undefined)
           this.db
-            .prepare(`UPDATE task_workspaces SET ${columns[key]}=? WHERE id=?`)
+            .prepare(`UPDATE chats SET ${columns[key]}=? WHERE id=?`)
             .run(
               typeof value === "boolean"
                 ? Number(value)
@@ -427,18 +327,12 @@ export class SqliteTerminalSessionStore {
       }
     })();
   }
-  /** Chats created before the `chat` flag existed live directly under the chats root. */
-  markChats(chatsRoot: string): void {
-    this.db
-      .prepare("UPDATE task_workspaces SET chat=1 WHERE repository_path=? AND chat=0")
-      .run(chatsRoot);
-  }
   chatThread(workspaceId: string): ChatThread {
     const agent = this.db
-      .prepare("SELECT agent_id FROM chat_threads WHERE workspace_id=?")
+      .prepare("SELECT agent_id FROM chat_threads WHERE chat_id=?")
       .get(workspaceId) as { agent_id: string | null } | undefined;
     const rows = this.db
-      .prepare("SELECT * FROM chat_events WHERE workspace_id=? ORDER BY seq")
+      .prepare("SELECT * FROM chat_events WHERE chat_id=? ORDER BY seq")
       .all(workspaceId) as Record<string, unknown>[];
     const tools = new Map(this.toolCalls(workspaceId).map((call) => [call.id, call]));
     return {
@@ -460,7 +354,7 @@ export class SqliteTerminalSessionStore {
   /** The tool calls of one chat, merged from the updates the agent sent for each. */
   toolCalls(workspaceId: string): ChatToolCall[] {
     const rows = this.db
-      .prepare("SELECT * FROM chat_tool_calls WHERE workspace_id=?")
+      .prepare("SELECT * FROM chat_tool_calls WHERE chat_id=?")
       .all(workspaceId) as Record<string, unknown>[];
     const text = (value: unknown) => (value == null ? undefined : String(value));
     const number = (value: unknown) => (value == null ? undefined : Number(value));
@@ -485,10 +379,10 @@ export class SqliteTerminalSessionStore {
   saveToolCall(workspaceId: string, call: ChatToolCall): void {
     this.db
       .prepare(
-        `INSERT INTO chat_tool_calls(workspace_id, tool_call_id, parent_id, name, kind, title, description,
+        `INSERT INTO chat_tool_calls(chat_id, tool_call_id, parent_id, name, kind, title, description,
            command, status, output, background, output_file, exit_code, started_at, finished_at, ended_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(workspace_id, tool_call_id) DO UPDATE SET parent_id=excluded.parent_id,
+         ON CONFLICT(chat_id, tool_call_id) DO UPDATE SET parent_id=excluded.parent_id,
            name=excluded.name, kind=excluded.kind, title=excluded.title, description=excluded.description,
            command=excluded.command, status=excluded.status, output=excluded.output,
            background=excluded.background, output_file=excluded.output_file, exit_code=excluded.exit_code,
@@ -541,28 +435,26 @@ export class SqliteTerminalSessionStore {
     lastAt?: number;
   }[] {
     const historyRows = this.db
-      .prepare(
-        "SELECT workspace_id, agent_id FROM chat_event_agents ORDER BY workspace_id, last_seq",
-      )
-      .all() as { workspace_id: string; agent_id: string }[];
+      .prepare("SELECT chat_id, agent_id FROM chat_event_agents ORDER BY chat_id, last_seq")
+      .all() as { chat_id: string; agent_id: string }[];
     const agentsByWorkspace = new Map<string, string[]>();
     for (const item of historyRows) {
-      const list = agentsByWorkspace.get(item.workspace_id) ?? [];
+      const list = agentsByWorkspace.get(item.chat_id) ?? [];
       list.push(item.agent_id);
-      agentsByWorkspace.set(item.workspace_id, list);
+      agentsByWorkspace.set(item.chat_id, list);
     }
     const rows = this.db
       .prepare(
         // CROSS JOIN keeps chat_threads as the outer loop; left to itself the planner scans the
         // whole journal instead of looking up each thread's last event.
-        `SELECT t.workspace_id, t.agent_id, e.kind, e.text, e.created_at
+        `SELECT t.chat_id, t.agent_id, e.kind, e.text, e.created_at
            FROM chat_threads t
-           CROSS JOIN chat_events e ON e.workspace_id = t.workspace_id
-            AND e.seq = (SELECT MAX(seq) FROM chat_events WHERE workspace_id = t.workspace_id)`,
+           CROSS JOIN chat_events e ON e.chat_id = t.chat_id
+            AND e.seq = (SELECT MAX(seq) FROM chat_events WHERE chat_id = t.chat_id)`,
       )
       .all() as Record<string, unknown>[];
     return rows.map((row) => {
-      const workspaceId = String(row.workspace_id);
+      const workspaceId = String(row.chat_id);
       const agentId = row.agent_id == null ? undefined : String(row.agent_id);
       const used = [...(agentsByWorkspace.get(workspaceId) ?? [])];
       if (agentId) {
@@ -652,9 +544,7 @@ export class SqliteTerminalSessionStore {
     config: Record<string, string>;
   } {
     const row = this.db
-      .prepare(
-        "SELECT acp_agent_id, acp_session_id, config_json FROM chat_threads WHERE workspace_id=?",
-      )
+      .prepare("SELECT acp_agent_id, acp_session_id, config_json FROM chat_threads WHERE chat_id=?")
       .get(workspaceId) as
       | { acp_agent_id: string | null; acp_session_id: string | null; config_json: string | null }
       | undefined;
@@ -677,16 +567,14 @@ export class SqliteTerminalSessionStore {
   /** The conversation this agent has had in this chat, if any. */
   chatAgentSession(workspaceId: string, agentId: string): string | undefined {
     const row = this.db
-      .prepare("SELECT session_id FROM chat_agent_sessions WHERE workspace_id=? AND agent_id=?")
+      .prepare("SELECT session_id FROM chat_agent_sessions WHERE chat_id=? AND agent_id=?")
       .get(workspaceId, agentId) as { session_id: string } | undefined;
     return row?.session_id;
   }
   /** How far into the journal this agent has been told about, and when. */
   chatHandoffMark(workspaceId: string, agentId: string): number {
     const row = this.db
-      .prepare(
-        "SELECT MAX(up_to_seq) AS seq FROM chat_handoffs WHERE workspace_id=? AND agent_id=?",
-      )
+      .prepare("SELECT MAX(up_to_seq) AS seq FROM chat_handoffs WHERE chat_id=? AND agent_id=?")
       .get(workspaceId, agentId) as { seq: number | null };
     return row.seq ?? 0;
   }
@@ -697,7 +585,7 @@ export class SqliteTerminalSessionStore {
     if (!this.workspace(workspaceId)) return;
     this.db
       .prepare(
-        "INSERT INTO chat_handoffs(workspace_id, agent_id, up_to_seq, strategy, items, omitted, delivered_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO chat_handoffs(chat_id, agent_id, up_to_seq, strategy, items, omitted, delivered_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         workspaceId,
@@ -714,18 +602,18 @@ export class SqliteTerminalSessionStore {
     if (sessionId)
       this.db
         .prepare(
-          `INSERT INTO chat_agent_sessions(workspace_id, agent_id, session_id) VALUES (?, ?, ?)
-           ON CONFLICT(workspace_id, agent_id) DO UPDATE SET session_id=excluded.session_id`,
+          `INSERT INTO chat_agent_sessions(chat_id, agent_id, session_id) VALUES (?, ?, ?)
+           ON CONFLICT(chat_id, agent_id) DO UPDATE SET session_id=excluded.session_id`,
         )
         .run(workspaceId, agentId, sessionId);
     else
       this.db
-        .prepare("DELETE FROM chat_agent_sessions WHERE workspace_id=? AND agent_id=?")
+        .prepare("DELETE FROM chat_agent_sessions WHERE chat_id=? AND agent_id=?")
         .run(workspaceId, agentId);
     this.db
       .prepare(
-        `INSERT INTO chat_threads(workspace_id, acp_agent_id, acp_session_id) VALUES (?, ?, ?)
-         ON CONFLICT(workspace_id) DO UPDATE SET acp_agent_id=excluded.acp_agent_id, acp_session_id=excluded.acp_session_id`,
+        `INSERT INTO chat_threads(chat_id, acp_agent_id, acp_session_id) VALUES (?, ?, ?)
+         ON CONFLICT(chat_id) DO UPDATE SET acp_agent_id=excluded.acp_agent_id, acp_session_id=excluded.acp_session_id`,
       )
       .run(workspaceId, agentId, sessionId ?? null);
   }
@@ -733,8 +621,8 @@ export class SqliteTerminalSessionStore {
     if (!this.workspace(workspaceId)) return;
     this.db
       .prepare(
-        `INSERT INTO chat_threads(workspace_id, config_json) VALUES (?, ?)
-         ON CONFLICT(workspace_id) DO UPDATE SET config_json=excluded.config_json`,
+        `INSERT INTO chat_threads(chat_id, config_json) VALUES (?, ?)
+         ON CONFLICT(chat_id) DO UPDATE SET config_json=excluded.config_json`,
       )
       .run(workspaceId, JSON.stringify(config));
   }
@@ -744,24 +632,24 @@ export class SqliteTerminalSessionStore {
     events: Omit<ChatEvent, "id" | "createdAt">[],
     agentId?: string,
   ): ChatThread {
-    if (!this.workspace(workspaceId)) throw new Error("Workspace not found.");
+    if (!this.workspace(workspaceId)) throw new Error("Chat not found.");
     this.db.transaction(() => {
       if (agentId !== undefined)
         this.db
           .prepare(
-            "INSERT INTO chat_threads(workspace_id, agent_id) VALUES (?, ?) ON CONFLICT(workspace_id) DO UPDATE SET agent_id=excluded.agent_id",
+            "INSERT INTO chat_threads(chat_id, agent_id) VALUES (?, ?) ON CONFLICT(chat_id) DO UPDATE SET agent_id=excluded.agent_id",
           )
           .run(workspaceId, agentId);
       let seq =
         (
           this.db
-            .prepare("SELECT MAX(seq) AS seq FROM chat_events WHERE workspace_id=?")
+            .prepare("SELECT MAX(seq) AS seq FROM chat_events WHERE chat_id=?")
             .get(workspaceId) as { seq: number | null }
         ).seq ?? 0;
       for (const event of events) {
         this.db
           .prepare(
-            "INSERT INTO chat_events(workspace_id, seq, id, kind, text, agent_id, created_at, tool_call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO chat_events(chat_id, seq, id, kind, text, agent_id, created_at, tool_call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
           )
           .run(
             workspaceId,
@@ -776,8 +664,8 @@ export class SqliteTerminalSessionStore {
         if (event.agentId)
           this.db
             .prepare(
-              `INSERT INTO chat_event_agents(workspace_id, agent_id, last_seq) VALUES (?, ?, ?)
-                ON CONFLICT(workspace_id, agent_id) DO UPDATE SET last_seq=excluded.last_seq`,
+              `INSERT INTO chat_event_agents(chat_id, agent_id, last_seq) VALUES (?, ?, ?)
+                ON CONFLICT(chat_id, agent_id) DO UPDATE SET last_seq=excluded.last_seq`,
             )
             .run(workspaceId, event.agentId, seq);
       }
@@ -794,19 +682,17 @@ export class SqliteTerminalSessionStore {
     );
   }
   deleteChat(workspaceId: string): void {
-    this.db.prepare("DELETE FROM chat_events WHERE workspace_id=?").run(workspaceId);
-    this.db.prepare("DELETE FROM chat_event_agents WHERE workspace_id=?").run(workspaceId);
-    this.db.prepare("DELETE FROM chat_threads WHERE workspace_id=?").run(workspaceId);
-    this.db.prepare("DELETE FROM chat_tool_calls WHERE workspace_id=?").run(workspaceId);
-    this.db.prepare("DELETE FROM chat_agent_sessions WHERE workspace_id=?").run(workspaceId);
-    this.db.prepare("DELETE FROM chat_handoffs WHERE workspace_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_events WHERE chat_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_event_agents WHERE chat_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_threads WHERE chat_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_tool_calls WHERE chat_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_agent_sessions WHERE chat_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_handoffs WHERE chat_id=?").run(workspaceId);
     this.db
       .prepare("DELETE FROM delegated_tasks WHERE parent_chat_id=? OR child_chat_id=?")
       .run(workspaceId, workspaceId);
     // Children of a deleted orchestrator stay as ordinary chats.
-    this.db
-      .prepare("UPDATE task_workspaces SET parent_chat_id=NULL WHERE parent_chat_id=?")
-      .run(workspaceId);
+    this.db.prepare("UPDATE chats SET parent_chat_id=NULL WHERE parent_chat_id=?").run(workspaceId);
   }
   createTask(task: Omit<DelegatedTask, "createdAt">): DelegatedTask {
     const created = { ...task, createdAt: Date.now() };
@@ -892,59 +778,59 @@ export class SqliteTerminalSessionStore {
   }
   preferences(repositoryPath: string): ProjectPreferences {
     const row = this.db
-      .prepare("SELECT preferences_json FROM workspace_projects WHERE repository_path=?")
+      .prepare("SELECT preferences_json FROM project_settings WHERE project_path=?")
       .get(repositoryPath) as { preferences_json: string } | undefined;
     return row
       ? JSON.parse(row.preferences_json)
       : { repositoryPath, setupScript: "", copyPaths: [] };
   }
-  /** Projects the user added, shown even before they have a workspace. */
+  /** Projects the user added, shown even before they hold a chat. */
   projects(): string[] {
     return (
-      this.db
-        .prepare("SELECT repository_path FROM registered_projects ORDER BY added_at")
-        .all() as { repository_path: string }[]
-    ).map((row) => row.repository_path);
+      this.db.prepare("SELECT path FROM projects ORDER BY added_at, rowid").all() as {
+        path: string;
+      }[]
+    ).map((row) => row.path);
   }
   registerProject(repositoryPath: string): void {
     this.db
-      .prepare("INSERT OR IGNORE INTO registered_projects VALUES (?, ?)")
+      .prepare("INSERT OR IGNORE INTO projects(path, host_id, added_at) VALUES (?, 'local', ?)")
       .run(repositoryPath, Date.now());
   }
   removeProject(repositoryPath: string): void {
-    this.db.prepare("DELETE FROM registered_projects WHERE repository_path=?").run(repositoryPath);
+    this.db.prepare("DELETE FROM projects WHERE path=?").run(repositoryPath);
   }
   savePreferences(value: ProjectPreferences): void {
     this.db
       .prepare(
-        "INSERT INTO workspace_projects VALUES (?, ?) ON CONFLICT(repository_path) DO UPDATE SET preferences_json=excluded.preferences_json",
+        "INSERT INTO project_settings(project_path, preferences_json) VALUES (?, ?) ON CONFLICT(project_path) DO UPDATE SET preferences_json=excluded.preferences_json",
       )
       .run(value.repositoryPath, JSON.stringify(value));
   }
   operations(): WorkspaceOperation[] {
     return (
       this.db
-        .prepare("SELECT operation_json FROM workspace_operations ORDER BY rowid DESC")
+        .prepare("SELECT operation_json FROM worktree_preparations ORDER BY rowid DESC")
         .all() as { operation_json: string }[]
     ).map((row) => JSON.parse(row.operation_json));
   }
   saveOperation(value: WorkspaceOperation): void {
     this.db
       .prepare(
-        "INSERT INTO workspace_operations VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET operation_json=excluded.operation_json",
+        "INSERT INTO worktree_preparations VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET operation_json=excluded.operation_json",
       )
       .run(value.id, JSON.stringify(value));
   }
   markWorkspaceRemoved(id: string): void {
     const result = this.db
-      .prepare("UPDATE task_workspaces SET removed_at=? WHERE id=? AND removed_at IS NULL")
+      .prepare("UPDATE chats SET removed_at=? WHERE id=? AND removed_at IS NULL")
       .run(Date.now(), id);
-    if (result.changes !== 1) throw new Error("Workspace not found.");
+    if (result.changes !== 1) throw new Error("Chat not found.");
   }
 
   create(workspaceId: string, agentId: string, title?: string): TerminalSession {
     const workspace = this.workspace(workspaceId);
-    if (!workspace || workspace.removedAt) throw new Error("Workspace is unavailable.");
+    if (!workspace || workspace.removedAt) throw new Error("This chat is unavailable.");
     const agent = agentDefinition(agentId);
     const session: TerminalSession = {
       id: randomUUID(),
@@ -957,7 +843,7 @@ export class SqliteTerminalSessionStore {
     };
     this.db
       .prepare(
-        "INSERT INTO terminal_sessions(id, workspace_id, agent_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO terminal_sessions(id, chat_id, agent_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
       .run(session.id, workspaceId, agentId, session.title, session.createdAt, session.updatedAt);
     return session;
@@ -970,7 +856,7 @@ export class SqliteTerminalSessionStore {
   private row(row: Record<string, unknown>): TerminalSession {
     return {
       id: String(row.id),
-      workspaceId: String(row.workspace_id),
+      workspaceId: String(row.chat_id),
       agentId: String(row.agent_id),
       title: String(row.title),
       createdAt: Number(row.created_at),
@@ -1008,7 +894,7 @@ export class SqliteTerminalSessionStore {
   restore(id: string): void {
     const session = this.get(id);
     if (!session || this.workspace(session.workspaceId)?.removedAt)
-      throw new Error("This session's workspace is unavailable.");
+      throw new Error("This session's chat is unavailable.");
     this.update(id, "archived_at", null);
   }
   markStarted(id: string, at: number): void {
@@ -1040,21 +926,20 @@ export class SqliteTerminalSessionStore {
     if (this.activeSessionId() === id) this.setActiveSession(undefined);
   }
   activeWorkspaceId(): string | undefined {
-    const row = this.db
-      .prepare("SELECT value FROM desktop_state WHERE key='active_workspace'")
-      .get() as { value: string } | undefined;
+    const row = this.db.prepare("SELECT value FROM desktop_state WHERE key='active_chat'").get() as
+      { value: string } | undefined;
     return row?.value;
   }
   setActiveWorkspace(id: string | undefined): void {
     if (!id) {
-      this.db.prepare("DELETE FROM desktop_state WHERE key='active_workspace'").run();
+      this.db.prepare("DELETE FROM desktop_state WHERE key='active_chat'").run();
       return;
     }
     const workspace = this.workspace(id);
-    if (!workspace || workspace.removedAt) throw new Error("Choose an available workspace.");
+    if (!workspace || workspace.removedAt) throw new Error("Choose an available chat.");
     this.db
       .prepare(
-        "INSERT INTO desktop_state(key,value) VALUES ('active_workspace', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        "INSERT INTO desktop_state(key,value) VALUES ('active_chat', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
       )
       .run(id);
   }

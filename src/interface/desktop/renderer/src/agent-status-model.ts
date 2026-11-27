@@ -90,7 +90,7 @@ export function terminalStatuses(
       source: "terminal",
       title:
         workspace.name ?? workspace.branch ?? workspace.directory.split("/").at(-1) ?? "Terminal",
-      project: workspace.repositoryPath.split("/").at(-1),
+      project: workspace.projectPath ? workspace.projectPath.split("/").at(-1) : "No project",
       state,
       detail: waiting
         ? "Waiting for you in the terminal"

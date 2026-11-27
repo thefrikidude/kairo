@@ -1,16 +1,23 @@
-/** File ownership is independent of the conversation and its native agent identity. */
+/**
+ * A chat: one conversation with its terminals, running in a folder. The type keeps its older
+ * name; see docs/internals/projects-and-chats.md for why identifiers still say "workspace".
+ */
 export interface TaskWorkspace {
   id: string;
-  repositoryPath: string;
+  /** The project the chat belongs to; undefined for a chat with no project. */
+  projectPath?: string;
+  /** Where its agent and terminals run. Several chats can share one folder. */
   directory: string;
+  /** What `directory` is: a plain folder, a Git checkout, or a Git worktree. */
   kind: "folder" | "checkout" | "worktree";
   branch?: string;
-  /** Commit used for workspace review; stays stable when its branch advances. */
+  /** Commit used for review; stays stable when its branch advances. */
   baseCommit?: string;
+  /** Kairo created this worktree for the chat, so deleting the chat removes it. */
   managed: boolean;
   /**
-   * Which machine's daemon owns this workspace; "local" is the computer running the app. Always
-   * set on workspaces read from the store; optional so code that describes one need not know it.
+   * Which machine's daemon owns this chat; "local" is the computer running the app. Always set
+   * on chats read from the store; optional so code that describes one need not know it.
    */
   hostId?: string;
   createdAt: number;
@@ -20,11 +27,33 @@ export interface TaskWorkspace {
   archivedAt?: number;
   lastTab?: string;
   unavailable?: boolean;
-  /** A chat on this computer, outside any project. */
-  chat?: boolean;
   /** Set on a chat an orchestrator chat started to do part of its work. */
   parentChatId?: string;
 }
+
+/** Where a new chat goes, before it is stored. */
+export type ChatPlacement = Pick<
+  TaskWorkspace,
+  | "projectPath"
+  | "directory"
+  | "kind"
+  | "branch"
+  | "baseCommit"
+  | "managed"
+  | "name"
+  | "parentChatId"
+>;
+
+/** What Git reports about a folder: the repository it belongs to and what kind of checkout it is. */
+export type FolderDescription = {
+  /** The repository's primary checkout, or the folder itself when it is not in Git. */
+  repositoryPath: string;
+  directory: string;
+  kind: TaskWorkspace["kind"];
+  branch?: string;
+  baseCommit?: string;
+  managed: boolean;
+};
 
 export type WorkspaceSelection =
   | { kind: "folder" }

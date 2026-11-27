@@ -1,13 +1,5 @@
 import React, { useState } from "react";
-import {
-  Keyboard,
-  LayoutGrid,
-  MessageSquare,
-  PanelsTopLeft,
-  Search,
-  SlidersHorizontal,
-  X,
-} from "lucide-react";
+import { Keyboard, MessageSquare, PanelsTopLeft, Search, SlidersHorizontal, X } from "lucide-react";
 import type { DesktopBootstrap, TaskWorkspace } from "../../shared/api.js";
 import { Button } from "./components/ui/button.js";
 import { Dialog, DialogContent } from "./components/ui/dialog.js";
@@ -27,12 +19,6 @@ const settingsTabs = [
   },
   { id: "chats", label: "Archived chats", icon: MessageSquare, keywords: "restore recover delete" },
   {
-    id: "workspaces",
-    label: "Workspaces",
-    icon: LayoutGrid,
-    keywords: "open restore delete folder",
-  },
-  {
     id: "tabs",
     label: "Closed agent tabs",
     icon: PanelsTopLeft,
@@ -41,8 +27,8 @@ const settingsTabs = [
   { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard, keywords: "keys hotkeys" },
 ] as const;
 const shortcuts: [string, string][] = [
-  ["⌘ ⇧ N", "New workspace"],
-  ["⌘ J", "Jump to a workspace or tab, or run a command"],
+  ["⌘ ⇧ N", "New chat"],
+  ["⌘ J", "Jump to a chat or tab, or run a command"],
   ["⌘ P", "Quick open file"],
   ["⌘ `", "Show or hide the terminal"],
   ["⌘ ⇧ E", "Files"],
@@ -93,7 +79,6 @@ export function SettingsDialog({
   archived,
   archivedChats,
   pending,
-  isChat,
   run,
   apply,
   confirm,
@@ -109,7 +94,6 @@ export function SettingsDialog({
   archived: DesktopBootstrap["archivedSessions"];
   archivedChats: TaskWorkspace[];
   pending: boolean;
-  isChat(item: TaskWorkspace): boolean;
   run(operation: () => Promise<DesktopBootstrap | undefined>): Promise<void>;
   apply(value: DesktopBootstrap): void;
   confirm(value: { title: string; description: string; action: () => Promise<unknown> }): void;
@@ -243,7 +227,7 @@ export function SettingsDialog({
                       onClick={() =>
                         confirm({
                           title: "Delete all archived chats?",
-                          description: `Permanently delete ${archivedChats.length} archived ${archivedChats.length === 1 ? "chat" : "chats"} and their scratch folders. This cannot be undone.`,
+                          description: `Permanently delete ${archivedChats.length} archived ${archivedChats.length === 1 ? "chat" : "chats"}. Their worktrees and private folders are removed; project folders stay on disk. This cannot be undone.`,
                           action: async () => {
                             let last: DesktopBootstrap | undefined;
                             for (const item of archivedChats)
@@ -261,7 +245,9 @@ export function SettingsDialog({
                   <SettingRow
                     key={item.id}
                     title={item.name ?? name(item.directory)}
-                    description="Archived"
+                    description={
+                      item.projectPath ? `${name(item.projectPath)} · archived` : "Archived"
+                    }
                   >
                     <Button
                       variant="outline"
@@ -281,53 +267,6 @@ export function SettingsDialog({
                     </Button>
                   </SettingRow>
                 ))}
-              </>
-            )}
-            {current.id === "workspaces" && (
-              <>
-                {state?.workspaces
-                  .filter((item) => !item.removedAt && !(isChat(item) && item.archivedAt))
-                  .map((item) => (
-                    <SettingRow
-                      key={item.id}
-                      title={item.name ?? item.branch ?? name(item.directory)}
-                      description={
-                        <>
-                          <span>{item.archivedAt ? `${item.kind} · archived` : item.kind}</span>
-                          <code className="mt-0.5 block break-all text-xs">{item.directory}</code>
-                        </>
-                      }
-                    >
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={pending}
-                        onClick={() => {
-                          onClose();
-                          void run(() =>
-                            item.archivedAt
-                              ? window.kairo
-                                  .restoreWorkspace(item.id)
-                                  .then(() => window.kairo.selectWorkspace(item.id))
-                              : window.kairo.selectWorkspace(item.id),
-                          );
-                        }}
-                      >
-                        {item.archivedAt ? "Restore" : "Open"}
-                      </Button>
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        disabled={pending}
-                        onClick={() => deleteWorkspace(item)}
-                      >
-                        Delete
-                      </Button>
-                    </SettingRow>
-                  ))}
-                {!state?.workspaces.some((item) => !item.removedAt) && (
-                  <Empty>No workspaces yet</Empty>
-                )}
               </>
             )}
             {current.id === "tabs" && (
@@ -364,7 +303,7 @@ export function SettingsDialog({
                       onClick={() =>
                         confirm({
                           title: "Delete closed tab?",
-                          description: `Delete “${session.title}” from Kairo. Its workspace and the agent’s own history are kept.`,
+                          description: `Delete “${session.title}” from Kairo. Its chat and the agent’s own history are kept.`,
                           action: () => window.kairo.deleteSession(session.id).then(apply),
                         })
                       }

@@ -32,7 +32,7 @@ export function TopbarActions({
   /** The panel tab that is currently open, if any. */
   panelTab?: Tab;
   changeCount: number;
-  /** Plain shells open in this workspace. */
+  /** Plain shells open in this chat. */
   terminalCount: number;
   onAgent(): void;
   onPanel(tab: Tab): void;
