@@ -275,68 +275,17 @@ button svg {
 .new-chat:hover,
 .open-project-button:hover,
 .settings-link:hover,
-.session:hover,
-.icon-button:hover {
+.session:hover {
   background: var(--hover);
 }
-.sidebar :is(.new-chat, .open-project-button, .settings-link, .session, .icon-button):hover {
+.sidebar :is(.new-chat, .open-project-button, .settings-link, .session):hover {
   background: var(--sidebar-row-hover);
 }
+
 .open-project-button {
   color: var(--muted);
 }
-.project-session-list {
-  flex: 0 0 auto;
-  width: 100%;
-  min-width: 0;
-  min-height: auto;
-  overflow: visible;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.project-session-group {
-  flex: none;
-  min-width: 0;
-  max-width: 100%;
-}
-.project-heading-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  border-radius: 8px;
-}
-.project-heading {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex: 1;
-  min-width: 0;
-  padding: 5px 10px;
-  color: var(--muted);
-  text-align: left;
-  border-radius: 8px;
-}
-.project-heading:hover {
-  color: var(--text);
-  background: var(--sidebar-row-hover);
-}
-.project-heading svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
-.project-heading span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.empty-session-list {
-  margin: 2px 10px 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
+
 .session {
   display: flex;
   align-items: center;
@@ -415,15 +364,7 @@ button svg {
   min-height: 64px;
   padding: 10px 20px;
 }
-.icon-button {
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--muted);
-  flex: none;
-}
+
 .count {
   color: var(--muted);
   font-size: 11px;
@@ -649,34 +590,7 @@ button svg {
   gap: 8px;
   padding-right: 14px;
 }
-.session-status {
-  width: 6px;
-  height: 6px;
-  min-width: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-  opacity: 0.45;
-  flex: none;
-}
-.session-status.status-running {
-  background: var(--positive);
-  opacity: 1;
-  animation: pulse-status 1.5s ease-in-out infinite;
-}
-.session-status.status-waiting,
-.session-status.status-review,
-.session-status.status-interrupted {
-  background: var(--warning);
-  opacity: 1;
-}
-.session-status.status-complete {
-  background: var(--positive);
-  opacity: 1;
-}
-.session-status.status-error {
-  background: var(--negative);
-  opacity: 1;
-}
+
 @keyframes pulse-status {
   50% {
     opacity: 0.35;
@@ -790,22 +704,7 @@ button svg {
     display: none;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .session-status.status-running {
-    animation: none;
-  }
-}
-.session-labels {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.session-workspace-label {
-  color: var(--muted);
-  font-size: 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+
 .review-panel {
   display: flex;
   flex-direction: column;
@@ -1187,14 +1086,7 @@ body.pane-resizing {
 }
 
 /* Terminal activity: pulsing = working, amber = waiting for you, ring = open and idle. */
-.session-status.status-none {
-  opacity: 0;
-}
-.session-status.status-open {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--positive);
-  opacity: 1;
-}
+
 .tab-status {
   display: inline-block;
   width: 6px;
@@ -1333,26 +1225,7 @@ body.pane-resizing {
 .review-hidden small {
   color: var(--muted);
 }
-.project-heading-row {
-  position: relative;
-}
-/* Revealed on hover, laid over the row so they never squeeze the project name. */
-.project-add {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
-  opacity: 0;
-  background: var(--sidebar);
-}
-.project-heading-row:hover .project-add,
-.project-add:focus-visible {
-  opacity: 1;
-}
-.project-add svg {
-  width: 14px;
-  height: 14px;
-}
+
 .settings-content .empty-small {
   text-align: left;
   max-width: 640px;
@@ -1430,19 +1303,6 @@ body.pane-resizing {
   -webkit-app-region: no-drag;
 }
 
-/* The agent (or terminal's workspace) named at the right edge of a sidebar row. */
-.session-agent {
-  flex: none;
-  max-width: 45%;
-  margin-left: auto;
-  padding-left: 8px;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .terminal-host {
   height: 100%;
 }
@@ -1508,6 +1368,7 @@ body.pane-resizing {
 .sidebar-resize-handle:focus-visible::before,
 .context-resize-handle:focus-visible::before,
 .sidebar-resize-handle.active::before,
+.context-resize-handle.active::before,
 .app-shell.sidebar-resizing .sidebar-resize-handle::before {
   width: 2px;
   background: var(--focus);
@@ -1529,46 +1390,4 @@ body.pane-resizing {
   align-items: center;
   gap: 2px;
   padding: 2px 0 4px;
-}
-.sidebar-nav-row svg {
-  width: 17px;
-  height: 17px;
-  color: var(--muted);
-}
-.sidebar-section {
-  margin-top: 8px;
-}
-.section-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  padding: 6px 10px;
-  border-radius: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: left;
-}
-.section-toggle:hover {
-  color: var(--text);
-}
-.section-toggle svg {
-  width: 13px;
-  height: 13px;
-}
-
-.section-header {
-  display: flex;
-  align-items: center;
-}
-.section-header .section-action {
-  opacity: 0;
-}
-.section-header:hover .section-action,
-.section-header .section-action:focus-visible {
-  opacity: 1;
-}
-.section-header .section-toggle {
-  flex: 1;
-  width: auto;
 }

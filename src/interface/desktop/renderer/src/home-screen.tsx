@@ -1,7 +1,7 @@
 import { UsageChip } from "./usage-chip.js";
 import { ModelPicker } from "./model-picker.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Folder, FolderOpen, Map, Shield, ShieldCheck } from "lucide-react";
+import { ChevronDown, Folder, FolderOpen, Map as MapIcon, Shield, ShieldCheck } from "lucide-react";
 import { Button } from "./components/ui/button.js";
 import {
   DropdownMenu,
@@ -362,7 +362,7 @@ export function HomeScreen({
             modes.map((option) => {
               const ModeIcon =
                 option.current === "plan"
-                  ? Map
+                  ? MapIcon
                   : option.current === "auto" || option.current === "acceptEdits"
                     ? ShieldCheck
                     : Shield;

@@ -34,7 +34,7 @@ import { shellLabels } from "./terminal-label.js";
 import { TopbarActions } from "./topbar-actions.js";
 import { AgentIcon } from "./agent-icon.js";
 import { AgentStatusMenu, useAgentStatus } from "./agent-status.js";
-import { ago } from "./agent-status-model.js";
+import { Ago, Elapsed } from "./time-label.js";
 
 const noWorkspaces: TaskWorkspace[] = [];
 const noTerminals: DesktopBootstrap["terminals"] = [];
@@ -82,6 +82,7 @@ export function DesktopApp(): React.JSX.Element {
   const [contextWidth, setContextWidth] = useState(() =>
     storedNumber("kairo-context-width", 420, 180, 1000),
   );
+  const [resizing, setResizing] = useState<"sidebar" | "context">();
   const [contextOpen, setContextOpen] = useState(false);
   const [contextTab, setContextTab] = useState<"files" | "changes" | "terminal" | "background">(
     "changes",
@@ -90,7 +91,6 @@ export function DesktopApp(): React.JSX.Element {
   const [panelChoice, setPanelChoice] = useState<Record<string, string>>({});
   const [creatingShell, setCreatingShell] = useState(false);
   const [settings, setSettings] = useState(false);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [workspaceDialog, setWorkspaceDialog] = useState<string>();
   const [projectSettings, setProjectSettings] = useState<string>();
   const [palette, setPalette] = useState<"jump" | "file">();
@@ -296,9 +296,7 @@ export function DesktopApp(): React.JSX.Element {
   }, [state?.workspaces, state?.operations, state?.projects]);
   const chats = useMemo(
     () =>
-      (state?.workspaces ?? []).filter(
-        (item) => item.chat && !item.removedAt && !item.archivedAt && !item.pinned,
-      ),
+      (state?.workspaces ?? []).filter((item) => item.chat && !item.removedAt && !item.archivedAt),
     [state?.workspaces],
   );
   const archivedChats = useMemo(
@@ -569,7 +567,7 @@ export function DesktopApp(): React.JSX.Element {
         : setContextWidth(Math.max(180, Math.min(1000, value)));
     return (
       <div
-        className={`${kind === "sidebar" ? "sidebar-resize-handle" : "context-resize-handle"}`}
+        className={`${kind === "sidebar" ? "sidebar-resize-handle" : "context-resize-handle"} ${resizing === kind ? "active" : ""}`}
         role="separator"
         tabIndex={0}
         aria-label={`Resize ${kind === "sidebar" ? "sidebar" : "workspace panel"}`}
@@ -588,9 +586,11 @@ export function DesktopApp(): React.JSX.Element {
           const node = event.currentTarget,
             start = event.clientX;
           node.setPointerCapture(event.pointerId);
+          setResizing(kind);
           const move = (next: PointerEvent) =>
             update(value + (next.clientX - start) * (kind === "sidebar" ? 1 : -1));
           const end = () => {
+            setResizing(undefined);
             node.removeEventListener("pointermove", move);
             node.removeEventListener("pointerup", end);
             node.removeEventListener("pointercancel", end);
@@ -1261,18 +1261,6 @@ export function DesktopApp(): React.JSX.Element {
       </section>
     );
   };
-  const [clock, setClock] = useState(() => Date.now());
-  const anyWorking = useMemo(
-    () =>
-      agentStatus.some((entry) => entry.state === "working") ||
-      (state?.terminals ?? []).some((t) => t.state === "running" && t.activity === "working"),
-    [agentStatus, state?.terminals],
-  );
-  useEffect(() => {
-    const id = setInterval(() => setClock(Date.now()), anyWorking ? 1_000 : 30_000);
-    return () => clearInterval(id);
-  }, [anyWorking]);
-
   const chatStatusById = useMemo(
     () =>
       new Map(
@@ -1344,16 +1332,6 @@ export function DesktopApp(): React.JSX.Element {
         : termState?.state === "working"
           ? termState.since
           : 0;
-    const elapsedSeconds =
-      workingSince > 0 ? Math.max(0, Math.floor((clock - workingSince) / 1000)) : 0;
-    const workingLabel =
-      workingSince > 0
-        ? elapsedSeconds < 60
-          ? `Working ${elapsedSeconds}s`
-          : elapsedSeconds < 3600
-            ? `Working ${Math.floor(elapsedSeconds / 60)}m`
-            : `Working ${Math.floor(elapsedSeconds / 3600)}h`
-        : "Working";
 
     const lastAt = workspaceActivityAt(item);
     const projectLabel = item.chat ? undefined : name(item.repositoryPath);
@@ -1363,7 +1341,6 @@ export function DesktopApp(): React.JSX.Element {
     return (
       <div
         key={item.id}
-        role="listitem"
         data-workspace-id={item.id}
         className={`session-row workspace-row ${workspace?.id === item.id ? "selected" : ""}`}
         {...menuHandlers(`${label} actions`, workspaceCommands(item))}
@@ -1381,8 +1358,8 @@ export function DesktopApp(): React.JSX.Element {
           disabled={pending}
           onClick={() => void chooseWorkspace(item.id, agentTab)}
         >
-          <div className="flex w-full items-center justify-between gap-2 text-xs">
-            <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+          <span className="flex w-full items-center justify-between gap-2 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
               {projectLabel ? (
                 <>
                   <span
@@ -1400,12 +1377,12 @@ export function DesktopApp(): React.JSX.Element {
                 </>
               )}
               {item.pinned && <Pin className="size-3 shrink-0 opacity-70" aria-label="Pinned" />}
-            </div>
-            <div className="shrink-0 text-[11px] tabular-nums">
+            </span>
+            <span className="shrink-0 text-[11px] tabular-nums">
               {working ? (
                 <span className="inline-flex items-center gap-1 font-medium text-sky-600 dark:text-sky-400">
                   <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                  {workingLabel}
+                  {workingSince > 0 ? <Elapsed since={workingSince} /> : "Working"}
                 </span>
               ) : needsYou ? (
                 <span className="font-medium text-warning">Needs you</span>
@@ -1416,16 +1393,18 @@ export function DesktopApp(): React.JSX.Element {
               ) : op && op.phase !== "ready" ? (
                 <span className="text-muted-foreground">{op.phase}</span>
               ) : (
-                <span className="text-muted-foreground/80">{ago(lastAt, clock)}</span>
+                <span className="text-muted-foreground/80">
+                  <Ago at={lastAt} />
+                </span>
               )}
-            </div>
-          </div>
-          <div className="w-full truncate text-[13.5px] font-medium leading-snug text-foreground">
+            </span>
+          </span>
+          <span className="block w-full truncate text-[13.5px] font-medium leading-snug text-foreground">
             {label}
-          </div>
+          </span>
           {showFooter && (
-            <div className="flex w-full items-center justify-between gap-2 pt-0.5">
-              <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+            <span className="flex w-full items-center justify-between gap-2 pt-0.5">
+              <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
                 {branchLabel && (
                   <>
                     {item.kind === "worktree" ? (
@@ -1438,9 +1417,9 @@ export function DesktopApp(): React.JSX.Element {
                     </span>
                   </>
                 )}
-              </div>
+              </span>
               {orderedAgents.length > 0 && (
-                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                <span className="ml-auto flex shrink-0 items-center gap-1.5">
                   {orderedAgents.map((id, index) => (
                     <AgentIcon
                       key={id}
@@ -1449,9 +1428,9 @@ export function DesktopApp(): React.JSX.Element {
                       active={index === orderedAgents.length - 1}
                     />
                   ))}
-                </div>
+                </span>
               )}
-            </div>
+            </span>
           )}
         </button>
       </div>
@@ -1517,7 +1496,7 @@ export function DesktopApp(): React.JSX.Element {
   return (
     <div
       ref={paneArea}
-      className={`app-shell ${dragging ? "dragging" : ""} ${contextOpen && !starting && accessId && workspace ? "review-open" : ""} ${sidebarOpen ? "" : "sidebar-closed"}`}
+      className={`app-shell ${dragging ? "dragging" : ""} ${contextOpen && !starting && accessId && workspace ? "review-open" : ""} ${sidebarOpen ? "" : "sidebar-closed"} ${resizing === "sidebar" ? "sidebar-resizing" : ""}`}
       data-theme={theme}
       style={
         {

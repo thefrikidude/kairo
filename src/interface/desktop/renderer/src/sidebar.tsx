@@ -1,4 +1,4 @@
-import React, { Fragment, useMemo, useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import { Popover } from "radix-ui";
 import {
   Check,
@@ -14,9 +14,14 @@ import type { DesktopBootstrap, TaskWorkspace } from "../../shared/api.js";
 import { Icon } from "./chrome.js";
 import { Button } from "./components/ui/button.js";
 import type { ContextAction } from "./context-menu.js";
+import { useListbox } from "./listbox.js";
 import { cn } from "./lib/utils.js";
-
-const name = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+import {
+  projectMatches,
+  projectName as name,
+  sidebarItems,
+  type ProjectFilter,
+} from "./sidebar-model.js";
 
 /** Two-letter monogram for a project name: word initials when split, else first and last letter. */
 export function projectMonogram(label: string): string {
@@ -41,9 +46,6 @@ export function monogramTone(label: string): string {
   for (let i = 0; i < label.length; i++) hash = (hash * 31 + label.charCodeAt(i)) >>> 0;
   return monogramTones[hash % monogramTones.length]!;
 }
-
-/** `"all"` shows everything, `"none"` shows chats outside any project, or a project path. */
-type ProjectFilter = "all" | "none" | string;
 
 const filterStorageKey = "kairo.sidebar.projectFilter";
 
@@ -94,10 +96,15 @@ export function Sidebar({
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(loadFilter);
   const [filterOpen, setFilterOpen] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
+  const listbox = useListbox();
+  const listboxId = useId();
+  const optionId = (key: string) => `${listboxId}-${key}`;
 
   const selectFilter = (next: ProjectFilter) => {
     setProjectFilter(next);
     setFilterOpen(false);
+    setFilterQuery("");
+    listbox.setActiveId(undefined);
     try {
       if (next === "all") localStorage.removeItem(filterStorageKey);
       else localStorage.setItem(filterStorageKey, next);
@@ -116,13 +123,7 @@ export function Sidebar({
 
   const needle = filterQuery.trim().toLowerCase();
   const filteredProjects = useMemo(
-    () =>
-      groups.filter(
-        (group) =>
-          !needle ||
-          name(group.path).toLowerCase().includes(needle) ||
-          group.path.toLowerCase().includes(needle),
-      ),
+    () => groups.filter((group) => projectMatches(group.path, needle)),
     [groups, needle],
   );
   const showAllOption = !needle || "all projects".includes(needle);
@@ -130,26 +131,10 @@ export function Sidebar({
   const filteredProjectName =
     effectiveFilter !== "all" && effectiveFilter !== "none" ? name(effectiveFilter) : undefined;
 
-  // Flat list of every active workspace and chat, filtered by project, pinned first then newest.
-  const visibleItems = useMemo(() => {
-    const all = [...groups.flatMap((group) => group.workspaces), ...chats];
-    const seen = new Set<string>();
-    const unique = all.filter((item) => {
-      if (seen.has(item.id)) return false;
-      seen.add(item.id);
-      return true;
-    });
-    const filtered = unique.filter((item) => {
-      if (effectiveFilter === "all") return true;
-      if (effectiveFilter === "none") return !!item.chat;
-      return !item.chat && item.repositoryPath === effectiveFilter;
-    });
-    return filtered.sort((a, b) => {
-      const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
-      if (pinDiff !== 0) return pinDiff;
-      return activityAt(b) - activityAt(a);
-    });
-  }, [groups, chats, effectiveFilter, activityAt]);
+  const visibleItems = useMemo(
+    () => sidebarItems(groups, chats, effectiveFilter, activityAt),
+    [groups, chats, effectiveFilter, activityAt],
+  );
 
   const pendingOperations = (state?.operations ?? []).filter((op) => {
     if (op.workspaceId || op.phase === "ready") return false;
@@ -168,18 +153,22 @@ export function Sidebar({
           .filter((other) => other.parentChatId === item.id)
           .sort((a, b) => a.createdAt - b.createdAt);
         return (
-          <Fragment key={item.id}>
+          <div key={item.id} role="listitem" className="flex flex-col gap-1">
             {renderWorkspace(item)}
             {tasks.length > 0 && (
               <div
                 className="task-tree"
-                role="group"
+                role="list"
                 aria-label={`Tasks of ${item.name ?? "this workspace"}`}
               >
-                {tasks.map(renderWorkspace)}
+                {tasks.map((task) => (
+                  <div key={task.id} role="listitem" className="flex flex-col">
+                    {renderWorkspace(task)}
+                  </div>
+                ))}
               </div>
             )}
-          </Fragment>
+          </div>
         );
       });
 
@@ -203,7 +192,10 @@ export function Sidebar({
             open={filterOpen}
             onOpenChange={(next) => {
               setFilterOpen(next);
-              if (!next) setFilterQuery("");
+              if (!next) {
+                setFilterQuery("");
+                listbox.setActiveId(undefined);
+              }
             }}
           >
             <Popover.Trigger asChild>
@@ -250,13 +242,22 @@ export function Sidebar({
                   <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <input
                     type="text"
+                    role="combobox"
                     aria-label="Search projects"
+                    aria-expanded="true"
+                    aria-controls={listboxId}
+                    aria-autocomplete="list"
+                    aria-activedescendant={listbox.activeId}
                     placeholder="Search projects…"
                     autoFocus
                     value={filterQuery}
-                    onChange={(event) => setFilterQuery(event.target.value)}
+                    onChange={(event) => {
+                      setFilterQuery(event.target.value);
+                      listbox.setActiveId(undefined);
+                    }}
                     onKeyDown={(event) => {
-                      if (event.key !== "Enter") return;
+                      listbox.onKeyDown(event);
+                      if (event.defaultPrevented || event.key !== "Enter") return;
                       event.preventDefault();
                       if (filteredProjects[0]) selectFilter(filteredProjects[0].path);
                       else if (showAllOption) selectFilter("all");
@@ -266,6 +267,8 @@ export function Sidebar({
                   />
                 </div>
                 <div
+                  ref={listbox.listRef}
+                  id={listboxId}
                   role="listbox"
                   aria-label="Filter projects"
                   className="flex max-h-72 flex-col gap-0.5 overflow-y-auto p-1.5"
@@ -274,10 +277,13 @@ export function Sidebar({
                     <button
                       type="button"
                       role="option"
+                      id={optionId("all")}
+                      tabIndex={-1}
                       aria-selected={effectiveFilter === "all"}
                       onClick={() => selectFilter("all")}
                       className={cn(
                         "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors outline-none hover:bg-accent focus-visible:bg-accent",
+                        listbox.activeId === optionId("all") && "bg-accent",
                         effectiveFilter === "all"
                           ? "bg-foreground/[0.08] font-medium text-foreground"
                           : "text-foreground/90",
@@ -296,18 +302,23 @@ export function Sidebar({
                   {filteredProjects.map((group) => {
                     const label = name(group.path);
                     const selected = effectiveFilter === group.path;
+                    const id = optionId(`project-${groups.indexOf(group)}`);
                     return (
                       <div
                         key={group.path}
+                        role="none"
                         className={cn(
                           "group flex items-center gap-1 rounded-lg transition-colors hover:bg-accent",
                           selected && "bg-foreground/[0.08]",
+                          listbox.activeId === id && "bg-accent",
                         )}
                         {...menuHandlers(`${label} project actions`, projectActions(group.path))}
                       >
                         <button
                           type="button"
                           role="option"
+                          id={id}
+                          tabIndex={-1}
                           aria-selected={selected}
                           title={group.path}
                           onClick={() => selectFilter(group.path)}
@@ -354,10 +365,13 @@ export function Sidebar({
                     <button
                       type="button"
                       role="option"
+                      id={optionId("none")}
+                      tabIndex={-1}
                       aria-selected={effectiveFilter === "none"}
                       onClick={() => selectFilter("none")}
                       className={cn(
                         "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] transition-colors outline-none hover:bg-accent focus-visible:bg-accent",
+                        listbox.activeId === optionId("none") && "bg-accent",
                         effectiveFilter === "none"
                           ? "bg-foreground/[0.08] font-medium text-foreground"
                           : "text-foreground/90",
@@ -397,7 +411,9 @@ export function Sidebar({
             variant="ghost"
             size="icon"
             className={toolbarIcon}
-            aria-label="New chat"
+            aria-label={
+              filteredProjectName ? `New workspace in ${filteredProjectName}` : "New chat"
+            }
             title={filteredProjectName ? `New workspace in ${filteredProjectName}` : "New chat"}
             disabled={pending}
             onClick={() => {
@@ -409,39 +425,44 @@ export function Sidebar({
           </Button>
         </div>
       </nav>
-      <div className="sidebar-list flex flex-col gap-1 pt-1" role="list" aria-label="Chats">
-        {pendingOperations.map((op) => {
-          const projectLabel = name(op.repositoryPath);
-          return (
-            <button
-              key={op.id}
-              type="button"
-              className="session-row workspace-card-op flex flex-col gap-1 rounded-[10px] px-2.5 py-2.5 text-left transition-colors hover:bg-[var(--sidebar-row-hover)]"
-              onClick={() => {
-                setOperationId(op.id);
-                setSettings(false);
-              }}
-            >
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                  <span
-                    className={cn(
-                      "inline-flex size-4 shrink-0 items-center justify-center rounded text-[9px] font-semibold tracking-tight",
-                      monogramTone(projectLabel),
-                    )}
-                    aria-hidden="true"
-                  >
-                    {projectMonogram(projectLabel)}
+      <div className="sidebar-list flex flex-col gap-1 pt-1">
+        <div className="flex flex-col gap-1" role="list" aria-label="Chats">
+          {pendingOperations.map((op) => {
+            const projectLabel = name(op.repositoryPath);
+            return (
+              <div key={op.id} role="listitem" className="flex flex-col">
+                <button
+                  type="button"
+                  className="session-row workspace-card-op flex flex-col gap-1 rounded-[10px] px-2.5 py-2.5 text-left transition-colors hover:bg-[var(--sidebar-row-hover)]"
+                  onClick={() => {
+                    setOperationId(op.id);
+                    setSettings(false);
+                  }}
+                >
+                  <span className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                      <span
+                        className={cn(
+                          "inline-flex size-4 shrink-0 items-center justify-center rounded text-[9px] font-semibold tracking-tight",
+                          monogramTone(projectLabel),
+                        )}
+                        aria-hidden="true"
+                      >
+                        {projectMonogram(projectLabel)}
+                      </span>
+                      <span className="truncate">{projectLabel}</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">{op.phase}</span>
                   </span>
-                  <span className="truncate">{projectLabel}</span>
-                </span>
-                <span className="shrink-0 text-[11px] text-muted-foreground">{op.phase}</span>
+                  <span className="truncate text-[13.5px] font-medium text-foreground">
+                    {op.name}
+                  </span>
+                </button>
               </div>
-              <span className="truncate text-[13.5px] font-medium text-foreground">{op.name}</span>
-            </button>
-          );
-        })}
-        {nested(visibleItems)}
+            );
+          })}
+          {nested(visibleItems)}
+        </div>
         {!visibleItems.length && !pendingOperations.length && (
           <div className="flex flex-col gap-1 px-2 py-4 text-xs text-muted-foreground">
             {filteredProjectName ? (
