@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 import { backendReadiness } from "./backend-readiness.js";
 import { connectOrStart, stopDaemonProcess } from "./daemon-launcher.js";
 import type { DaemonClient } from "../backend/daemon/client.js";
+import { HostClients, LOCAL_HOST_ID } from "./host-clients.js";
 import { RespawnThrottle } from "../backend/daemon/respawn-throttle.js";
 import { ensureStateDir } from "../../../infrastructure/filesystem/platform-paths.js";
 import { announce, attention, badgeText, notice, subscriptText, tooltip } from "./attention.js";
@@ -130,11 +131,17 @@ function assertTrusted(event: IpcMainEvent | IpcMainInvokeEvent): void {
 // The backend runs as a daemon that outlives this app, unless KAIRO_BACKEND=stdio asks for the
 // older child process that stops with it (the verification harness does, so nothing is left behind).
 const useDaemon = process.env.KAIRO_BACKEND !== "stdio";
-let daemon: DaemonClient | undefined;
 let quitting = false;
 /** Set by "Quit and stop agents": the daemon is stopped even with work in progress. */
 let stopEverything = false;
 const respawns = new RespawnThrottle();
+// Only the local daemon is registered for now, so every renderer request goes to it and a lost
+// connection always means reconnecting `local`.
+const hosts = new HostClients<DaemonClient>(() => {
+  if (quitting) return;
+  send("runtime:error", { error: "Lost the connection to the Kairo backend. Reconnecting…" });
+  backendReady = reconnect();
+});
 
 function onBackendEvent(event: string, payload: unknown): void {
   send(event, payload);
@@ -158,14 +165,7 @@ async function connectDaemon(): Promise<void> {
     onEvent: onBackendEvent,
     log: (message) => console.error(`[kairo daemon] ${message}`),
   });
-  daemon = client;
-  void client.closed.then(() => {
-    if (daemon !== client) return;
-    daemon = undefined;
-    if (quitting) return;
-    send("runtime:error", { error: "Lost the connection to the Kairo backend. Reconnecting…" });
-    backendReady = reconnect();
-  });
+  hosts.register(LOCAL_HOST_ID, client);
 }
 
 /** Connects again with growing pauses until the backend answers, so a restart is a blip. */
@@ -245,10 +245,7 @@ function startChildBackend(): Promise<void> {
 
 async function request<T>(method: string, args: unknown[] = []): Promise<T> {
   await backendReady;
-  if (useDaemon) {
-    if (!daemon) throw new Error("Kairo runtime is unavailable.");
-    return daemon.request<T>(method, args);
-  }
+  if (useDaemon) return hosts.get(LOCAL_HOST_ID).request<T>(method, args);
   if (!backend || backend.killed || !backend.stdin.writable)
     throw new Error("Kairo runtime is unavailable.");
   const id = ++nextRequestId;
@@ -548,7 +545,7 @@ let backendShutdownStarted = false;
 app.on("before-quit", (event) => {
   quitting = true;
   if (backendShutdownComplete) return;
-  if (useDaemon && !daemon && stopEverything) {
+  if (useDaemon && !hosts.has(LOCAL_HOST_ID) && stopEverything) {
     // Mid-reconnect there is no connection to ask the daemon over, but the person asked for
     // everything to stop, so the daemon the lock names is stopped directly.
     event.preventDefault();
@@ -567,7 +564,7 @@ app.on("before-quit", (event) => {
     })();
     return;
   }
-  if (useDaemon ? !daemon : !backend) return;
+  if (useDaemon ? !hosts.has(LOCAL_HOST_ID) : !backend) return;
   event.preventDefault();
   if (backendShutdownStarted) return;
   backendShutdownStarted = true;
@@ -593,7 +590,7 @@ app.on("before-quit", (event) => {
       console.error(`Kairo runtime shutdown failed: ${(error as Error).message}`);
     } finally {
       backendShutdownComplete = true;
-      if (useDaemon) daemon?.close();
+      if (useDaemon) hosts.closeAll();
       else backend?.stdin.end();
       app.quit();
     }

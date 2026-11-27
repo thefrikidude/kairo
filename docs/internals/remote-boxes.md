@@ -5,7 +5,8 @@ servers and cloud providers able to plug in later. A hosted Kairo service (accou
 own backend) is out of scope. Terms are defined in [GLOSSARY.md](../../GLOSSARY.md).
 
 **Built so far:** the Linux daemon bundle (`pnpm daemon:bundle:linux`), `hostId` on workspaces
-(always `local`) and the host and cached workspace tables. Everything else below is not built.
+(always `local`), the host and cached workspace tables, and main's map of daemon clients by host
+(`main/host-clients.ts`, with only `local` registered). Everything else below is not built.
 
 ## Decisions
 
@@ -70,12 +71,10 @@ whichever host owns the workspace.
 
 ## Remaining build order
 
-1. Replace main's single daemon client with a map by host, with only `local` registered and no
-   behaviour change.
-2. The Docker provider (`create`, `start`, `stop`, `delete`) and the daemon bridge.
-3. `/sandbox`, the Git bundle transfer and the stopped-box interface.
-4. The template box and sign-in flow.
-5. Later: SSH and cloud providers.
+1. The Docker provider (`create`, `start`, `stop`, `delete`) and the daemon bridge.
+2. `/sandbox`, the Git bundle transfer and the stopped-box interface.
+3. The template box and sign-in flow.
+4. Later: SSH and cloud providers.
 
 ## Risks
 
