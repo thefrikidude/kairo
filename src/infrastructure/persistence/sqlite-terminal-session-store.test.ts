@@ -505,6 +505,49 @@ test("a database from before hosts existed opens with every workspace on the loc
   }
 });
 
+test("chat agent order survives a version 11 database and later appends", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-chat-agents-"));
+  const path = join(root, "state.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  const chat = (directory: string) =>
+    store.registerWorkspace({
+      repositoryPath: root,
+      directory: join(root, directory),
+      kind: "folder",
+      managed: false,
+      chat: true,
+    });
+  const a = chat("a");
+  const b = chat("b");
+  store.appendChat(a.id, [{ kind: "agent", text: "one", agentId: "claude" }], "claude");
+  store.appendChat(a.id, [{ kind: "agent", text: "two", agentId: "codex" }], "codex");
+  store.appendChat(a.id, [{ kind: "agent", text: "three", agentId: "claude" }], "claude");
+  store.appendChat(b.id, [{ kind: "agent", text: "only", agentId: "opencode" }], "opencode");
+  store.close();
+  // Put the database back to how version 11 left it, before the agent list was kept on append.
+  const legacy = new Database(path);
+  legacy.exec("DROP TABLE chat_event_agents;");
+  legacy.pragma("user_version = 11");
+  legacy.close();
+  store = await SqliteTerminalSessionStore.open(path);
+  const agents = () =>
+    Object.fromEntries(store.chatSummaries().map((entry) => [entry.workspaceId, entry.agentIds]));
+  try {
+    assert.deepEqual(agents(), { [a.id]: ["codex", "claude"], [b.id]: ["opencode"] });
+    // The selected agent goes last even when another agent wrote more recently.
+    store.appendChat(a.id, [{ kind: "agent", text: "four", agentId: "codex" }], "claude");
+    assert.deepEqual(agents()[a.id], ["codex", "claude"]);
+    store.appendChat(a.id, [{ kind: "user", text: "five" }], "codex");
+    assert.deepEqual(agents()[a.id], ["claude", "codex"]);
+    store.deleteChat(b.id);
+    store.appendChat(b.id, [{ kind: "agent", text: "again", agentId: "claude" }], "claude");
+    assert.deepEqual(agents()[b.id], ["claude"]);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("a new workspace is on the local host and stays there when registered again", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
   const path = join(root, "sessions.sqlite");

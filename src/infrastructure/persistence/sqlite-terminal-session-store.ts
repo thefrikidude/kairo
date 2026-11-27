@@ -227,6 +227,21 @@ export class SqliteTerminalSessionStore {
           db.pragma("user_version = 11");
         })();
       }
+      if ((db.pragma("user_version", { simple: true }) as number) < 12) {
+        db.transaction(() => {
+          // Which agents have written to each chat and how recently, kept up to date on append so
+          // the chat overview does not have to group the whole journal on every refresh.
+          // IF NOT EXISTS and OR REPLACE keep this safe on a database whose version was rolled back.
+          db.exec(`CREATE TABLE IF NOT EXISTS chat_event_agents (
+              workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, last_seq INTEGER NOT NULL,
+              PRIMARY KEY (workspace_id, agent_id)
+            );
+            INSERT OR REPLACE INTO chat_event_agents(workspace_id, agent_id, last_seq)
+              SELECT workspace_id, agent_id, MAX(seq) FROM chat_events
+              WHERE agent_id IS NOT NULL GROUP BY workspace_id, agent_id;`);
+          db.pragma("user_version = 12");
+        })();
+      }
       db.pragma("foreign_keys=ON");
       return new SqliteTerminalSessionStore(db);
     } catch (error) {
@@ -512,7 +527,11 @@ export class SqliteTerminalSessionStore {
       )
       .run(Date.now());
   }
-  /** Every chat that has a conversation, with its last message and agents used, for the status list. */
+  /**
+   * Every chat that has a conversation, with its last message and agents used, for the status
+   * list. `agentIds` is ordered by each agent's latest event, least recent first, with the
+   * chat's selected agent moved to the end.
+   */
   chatSummaries(): {
     workspaceId: string;
     agentId?: string;
@@ -523,11 +542,7 @@ export class SqliteTerminalSessionStore {
   }[] {
     const historyRows = this.db
       .prepare(
-        `SELECT workspace_id, agent_id, MAX(seq) AS last_seq
-           FROM chat_events
-          WHERE agent_id IS NOT NULL
-          GROUP BY workspace_id, agent_id
-          ORDER BY last_seq ASC`,
+        "SELECT workspace_id, agent_id FROM chat_event_agents ORDER BY workspace_id, last_seq",
       )
       .all() as { workspace_id: string; agent_id: string }[];
     const agentsByWorkspace = new Map<string, string[]>();
@@ -538,9 +553,11 @@ export class SqliteTerminalSessionStore {
     }
     const rows = this.db
       .prepare(
+        // CROSS JOIN keeps chat_threads as the outer loop; left to itself the planner scans the
+        // whole journal instead of looking up each thread's last event.
         `SELECT t.workspace_id, t.agent_id, e.kind, e.text, e.created_at
            FROM chat_threads t
-           JOIN chat_events e ON e.workspace_id = t.workspace_id
+           CROSS JOIN chat_events e ON e.workspace_id = t.workspace_id
             AND e.seq = (SELECT MAX(seq) FROM chat_events WHERE workspace_id = t.workspace_id)`,
       )
       .all() as Record<string, unknown>[];
@@ -741,7 +758,7 @@ export class SqliteTerminalSessionStore {
             .prepare("SELECT MAX(seq) AS seq FROM chat_events WHERE workspace_id=?")
             .get(workspaceId) as { seq: number | null }
         ).seq ?? 0;
-      for (const event of events)
+      for (const event of events) {
         this.db
           .prepare(
             "INSERT INTO chat_events(workspace_id, seq, id, kind, text, agent_id, created_at, tool_call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -756,6 +773,14 @@ export class SqliteTerminalSessionStore {
             Date.now(),
             event.toolCallId ?? null,
           );
+        if (event.agentId)
+          this.db
+            .prepare(
+              `INSERT INTO chat_event_agents(workspace_id, agent_id, last_seq) VALUES (?, ?, ?)
+                ON CONFLICT(workspace_id, agent_id) DO UPDATE SET last_seq=excluded.last_seq`,
+            )
+            .run(workspaceId, event.agentId, seq);
+      }
     })();
     return this.chatThread(workspaceId);
   }
@@ -770,6 +795,7 @@ export class SqliteTerminalSessionStore {
   }
   deleteChat(workspaceId: string): void {
     this.db.prepare("DELETE FROM chat_events WHERE workspace_id=?").run(workspaceId);
+    this.db.prepare("DELETE FROM chat_event_agents WHERE workspace_id=?").run(workspaceId);
     this.db.prepare("DELETE FROM chat_threads WHERE workspace_id=?").run(workspaceId);
     this.db.prepare("DELETE FROM chat_tool_calls WHERE workspace_id=?").run(workspaceId);
     this.db.prepare("DELETE FROM chat_agent_sessions WHERE workspace_id=?").run(workspaceId);
