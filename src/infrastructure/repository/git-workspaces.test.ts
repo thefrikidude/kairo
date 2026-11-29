@@ -97,3 +97,11 @@ test("plain folders have no Git worktrees while missing directories still fail",
   assert.deepEqual(await worktrees.list(plain), []);
   await assert.rejects(worktrees.list(join(root, "missing")));
 });
+
+test("a worktree whose folder is already gone can still be removed", async (t) => {
+  const { repo, git, worktrees } = await fixture(t);
+  const tree = await worktrees.create(repo, "kairo/gone");
+  await rm(tree.directory, { recursive: true });
+  await worktrees.remove({ ...tree, managed: true });
+  assert.match(git(["branch", "--list", "kairo/gone"]), /kairo\/gone/);
+});

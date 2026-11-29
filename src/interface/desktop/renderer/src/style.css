@@ -1270,7 +1270,7 @@ body.pane-resizing {
 }
 .mac-inset .topbar button,
 .mac-inset .topbar input,
-.mac-inset .topbar [role="tablist"],
+.mac-inset .topbar [role="tab"],
 .mac-inset .topbar .workspace-heading {
   -webkit-app-region: no-drag;
 }

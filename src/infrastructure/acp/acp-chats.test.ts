@@ -781,3 +781,45 @@ test("a chat whose agent is being probed waits for the probe instead of starting
     chats.close();
   }
 });
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("switching agents before a message replaces the connected agent", async () => {
+  const started: string[] = [];
+  const { chats } = harness(
+    { config: {} },
+    {
+      command: (agentId) => ({ ...fixture, env: { KAIRO_FIXTURE_NAME: agentId } }),
+      start: (command, ...rest) => {
+        started.push(command.env!.KAIRO_FIXTURE_NAME!);
+        return AcpSession.start(command, ...rest);
+      },
+    },
+  );
+  try {
+    chats.prepare("c1", tmpdir(), "fixture");
+    for (let wait = 0; wait < 300 && !chats.config("c1"); wait++) await pause(10);
+    chats.prepare("c1", tmpdir(), "other");
+    assert.equal(chats.agentOf("c1"), "other");
+    for (let wait = 0; wait < 300 && !chats.config("c1"); wait++) await pause(10);
+    chats.prepare("c1", tmpdir(), "other");
+    assert.deepEqual(started, ["fixture", "other"]);
+  } finally {
+    chats.close();
+  }
+});
+
+test("what an agent says before the first message is not added to the chat", async () => {
+  const { chats, saved } = harness(
+    { config: {} },
+    { command: () => ({ ...fixture, env: { KAIRO_FIXTURE_STARTUP_WARNING: "1" } }) },
+  );
+  try {
+    chats.prepare("c1", tmpdir(), "fixture");
+    // Past the delay after which unprompted text would have been saved.
+    await pause(1500);
+    assert.deepEqual(saved, []);
+  } finally {
+    chats.close();
+  }
+});

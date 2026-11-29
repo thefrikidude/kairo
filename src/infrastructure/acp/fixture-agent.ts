@@ -61,6 +61,15 @@ agent({ name: "kairo-fixture-agent" })
     const sessionId = `fixture-${++counter}`;
     // Sent just after the session exists, as real agents do.
     setTimeout(() => {
+      // Models an adapter that reports a start-up warning as if the agent had said it.
+      if (process.env.KAIRO_FIXTURE_STARTUP_WARNING)
+        void client.notify(methods.client.session.update, {
+          sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Warning: could not update a plugin list." },
+          },
+        });
       void client.notify(methods.client.session.update, {
         sessionId,
         update: {
