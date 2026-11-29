@@ -5,6 +5,7 @@ import {
   shell,
   ipcMain,
   screen,
+  systemPreferences,
   Menu,
   nativeImage,
   Notification,
@@ -82,8 +83,21 @@ function dragWindow(active: boolean): void {
     // A missed mouse-up must not leave the window following the cursor.
     if (win.isDestroyed() || Date.now() > giveUpAt) return dragWindow(false);
     const now = screen.getCursorScreenPoint();
+    // A click that has not moved leaves the window alone, so a double-click can resize it.
+    if (now.x === from.x && now.y === from.y) return;
     win.setPosition(x + now.x - from.x, y + now.y - from.y);
   }, 8);
+}
+
+/** What macOS does for a double-clicked title bar, following the user's system setting. */
+function titleBarDoubleClick(): void {
+  const win = mainWindow;
+  if (!win || win.isDestroyed() || win.isFullScreen()) return;
+  const action = systemPreferences.getUserDefault("AppleActionOnDoubleClick", "string");
+  if (action === "None") return;
+  if (action === "Minimize") win.minimize();
+  else if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
 }
 
 function buildMenu(): Menu {
@@ -282,6 +296,10 @@ function registerIpc(): void {
   ipcMain.handle("window:drag", (event, active: unknown) => {
     assertTrusted(event);
     dragWindow(active === true);
+  });
+  ipcMain.handle("window:double-click", (event) => {
+    assertTrusted(event);
+    titleBarDoubleClick();
   });
   ipcMain.handle("zoom:reset", (event) => {
     assertTrusted(event);

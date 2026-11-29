@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -257,6 +258,8 @@ export class GitWorkspaces {
     if (!workspace.managed || workspace.kind !== "worktree")
       throw new Error("Only worktrees created by Kairo can be removed here.");
     await this.serialize(workspace.repositoryPath, async () => {
+      // A folder already deleted outside Kairo has nothing left to protect; the branch stays.
+      if (!existsSync(workspace.directory)) return;
       const current = await this.existing(workspace.repositoryPath, workspace.directory);
       if (current.kind !== "worktree") throw new Error("The primary checkout cannot be removed.");
       const changes = await command(workspace.directory, [

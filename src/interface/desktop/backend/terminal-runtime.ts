@@ -250,6 +250,23 @@ export async function createTerminalDesktopRuntime(
       emit("sessions:changed", undefined);
     },
   );
+  /** A chat's saved history with what its agent is offering and doing now. */
+  function chatView(id: string) {
+    const thread = store.chatThread(id);
+    const live = chats.live(id);
+    // Just after a switch the old agent may still be connected; its settings are not shown.
+    const current = !thread.agentId || chats.agentOf(id) === thread.agentId;
+    const config = current ? chats.config(id) : undefined;
+    const commands = current ? chats.commands(id) : undefined;
+    const tasks = orchestrator.tasksFor(id);
+    return {
+      ...thread,
+      ...(live ? { live } : {}),
+      ...(config ? { config } : {}),
+      ...(commands ? { commands } : {}),
+      ...(tasks.length ? { tasks } : {}),
+    };
+  }
   async function refreshWorkspace(id: string): Promise<void> {
     const value = store.workspace(id);
     if (!value || value.removedAt) return;
@@ -918,17 +935,7 @@ export async function createTerminalDesktopRuntime(
         return;
       case "chat:thread":
         if (typeof first !== "string") throw new Error("Choose a chat.");
-        const live = chats.live(first);
-        const config = chats.config(first);
-        const commands = chats.commands(first);
-        const tasks = orchestrator.tasksFor(first);
-        return {
-          ...store.chatThread(first),
-          ...(live ? { live } : {}),
-          ...(config ? { config } : {}),
-          ...(commands ? { commands } : {}),
-          ...(tasks.length ? { tasks } : {}),
-        };
+        return chatView(first);
       case "chat:background-output": {
         if (typeof first !== "string" || typeof second !== "string")
           throw new Error("Choose a chat and a command.");
@@ -1068,7 +1075,8 @@ export async function createTerminalDesktopRuntime(
       case "chat:append": {
         if (typeof first !== "string" || !Array.isArray(second))
           throw new Error("Choose a chat and its messages.");
-        return store.appendChat(first, second.map(chatEvent), chatAgent(third));
+        store.appendChat(first, second.map(chatEvent), chatAgent(third));
+        return chatView(first);
       }
       case "chat:import": {
         if (!first || typeof first !== "object") throw new Error("Choose chats to import.");

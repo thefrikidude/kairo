@@ -32,7 +32,7 @@ window.kairo.onZoom(({ percent }) => {
   document.documentElement.classList.toggle("page-zoomed", zoomed);
 });
 const NOT_A_HANDLE =
-  "button, input, textarea, select, a, [role=tab], [role=tablist], [role=menu], .workspace-heading, .window-controls";
+  "button, input, textarea, select, a, [role=tab], [role=menu], .workspace-heading, .window-controls";
 document.addEventListener(
   "pointerdown",
   (event) => {
@@ -60,6 +60,14 @@ document.addEventListener(
   },
   true,
 );
+
+// With no drag area there is no native double-click either, so the main process is asked for it.
+document.addEventListener("dblclick", (event) => {
+  const target = event.target as Element | null;
+  if (!zoomed || !document.documentElement.classList.contains("mac-inset")) return;
+  if (!target?.closest(".topbar, .sidebar-header") || target.closest(NOT_A_HANDLE)) return;
+  void window.kairo.titleBarDoubleClick();
+});
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
