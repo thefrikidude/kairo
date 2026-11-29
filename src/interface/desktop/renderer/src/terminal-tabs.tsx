@@ -45,7 +45,7 @@ export function TerminalTabs({
         <span
           className="shared-chip"
           role="status"
-          title="These agents edit the same files. Use a separate workspace to keep their changes apart."
+          title="These agents edit the same files. Start a chat in its own worktree to keep their changes apart."
         >
           {runningAgents} agents share these files
         </span>

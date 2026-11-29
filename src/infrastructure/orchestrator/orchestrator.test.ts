@@ -22,12 +22,10 @@ async function setup(maxChildren?: number) {
   const makeChat = (name: string, parentChatId?: string) => {
     const directory = join(dir, name);
     mkdirSync(directory, { recursive: true });
-    return store.registerWorkspace({
-      repositoryPath: dir,
+    return store.addChat({
       directory,
       kind: "folder",
       managed: false,
-      chat: true,
       name,
       parentChatId,
     });
@@ -413,12 +411,11 @@ test("a task can ask for its own worktree, and its agent works there", async () 
 test("a chat in a project workspace can delegate too, not only chats on this computer", async () => {
   const { store, orchestrator, makeChat, done } = await setup();
   try {
-    const project = store.registerWorkspace({
-      repositoryPath: "/project",
+    const project = store.addChat({
+      projectPath: "/project",
       directory: "/project",
       kind: "folder",
       managed: false,
-      chat: false,
     });
     assert.equal((await orchestrator.open(project.id)).length, 1);
     // A task's own chat, wherever it lives, never gets the tools.
@@ -433,12 +430,10 @@ test("agents are given no tool server unless it is switched on", async () => {
   const store = await SqliteTerminalSessionStore.open(join(dir, "kairo.sqlite"));
   try {
     mkdirSync(join(dir, "chat"));
-    const chat = store.registerWorkspace({
-      repositoryPath: dir,
+    const chat = store.addChat({
       directory: join(dir, "chat"),
       kind: "folder",
       managed: false,
-      chat: true,
     });
     const make = (enabled?: boolean) =>
       new Orchestrator({
@@ -704,14 +699,13 @@ test("task_status includes Git diff stats for Git child workspaces and omits the
     git(["commit", "-m", "Child change"]);
     await writeFile(join(repo, "extra.txt"), "one\ntwo\n");
 
-    const child = store.registerWorkspace({
-      repositoryPath: repo,
+    const child = store.addChat({
+      projectPath: repo,
       directory: repo,
       kind: "worktree",
       branch: "kairo/child-work",
       baseCommit,
       managed: true,
-      chat: false,
       name: "Git task",
       parentChatId: parent.id,
     });

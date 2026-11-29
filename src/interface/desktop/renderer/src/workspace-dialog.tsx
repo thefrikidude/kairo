@@ -32,7 +32,10 @@ const remembered = (key: string) => {
   }
 };
 
-/** One decision (a task name); everything about branches and worktrees is an advanced detail. */
+/**
+ * Starts a chat in a project: in the project folder (the default, shared with its other chats) or
+ * in a new Git worktree of its own. Branch details are advanced options.
+ */
 export function WorkspaceDialog({
   initialProject,
   state,
@@ -47,15 +50,9 @@ export function WorkspaceDialog({
   const [project, setProject] = useState(initialProject);
   // A chat on this computer, outside any project: no folder, branch or task name to choose.
   const [noProject, setNoProject] = useState(false);
-  const projects = [
-    ...new Set(
-      state.workspaces
-        .filter((item) => !item.removedAt && !item.chat)
-        .map((item) => item.repositoryPath),
-    ),
-  ];
+  const projects = state.projects;
   const [name, setName] = useState("");
-  const [mode, setMode] = useState<"worktree" | "folder" | "existing">("worktree");
+  const [mode, setMode] = useState<"worktree" | "folder" | "existing">("folder");
   const [branch, setBranch] = useState("");
   const [base, setBase] = useState("");
   const [refs, setRefs] = useState<ProjectRefs>();
@@ -86,7 +83,7 @@ export function WorkspaceDialog({
         setBase(refs.defaultRef);
         setTrees(trees);
         setExisting(trees[0]?.directory ?? "");
-        setMode(refs.git ? "worktree" : "folder");
+        setMode("folder");
       })
       .catch((error) => {
         if (!disposed) setError(errorText(error));
@@ -136,7 +133,7 @@ export function WorkspaceDialog({
       apply(
         await window.kairo.createWorkspace({
           project,
-          name,
+          name: name.trim() || "New chat",
           selection,
           agentId: agent || undefined,
         }),
@@ -156,7 +153,7 @@ export function WorkspaceDialog({
     <Dialog open onOpenChange={(open) => !open && !pending && close()}>
       <DialogContent
         className="w-[min(calc(100vw-48px),480px)] dialog-glass rounded-2xl border"
-        aria-labelledby="workspace-create-title"
+        aria-labelledby="chat-create-title"
         aria-describedby={undefined}
       >
         <form
@@ -166,8 +163,8 @@ export function WorkspaceDialog({
             void create();
           }}
         >
-          <h2 id="workspace-create-title" className="m-0 text-lg font-medium">
-            New workspace
+          <h2 id="chat-create-title" className="m-0 text-lg font-medium">
+            New chat
           </h2>
           <div className={field}>
             Project
@@ -176,7 +173,7 @@ export function WorkspaceDialog({
                 <Button
                   type="button"
                   variant="outline"
-                  aria-label="Workspace project"
+                  aria-label="Chat project"
                   className="h-10 w-full justify-between px-3 text-sm font-normal text-foreground"
                   title={project || undefined}
                 >
@@ -253,24 +250,42 @@ export function WorkspaceDialog({
           </div>
           {!noProject && (
             <label className={field}>
-              Task name
+              Name
               <Input
                 autoFocus={!!initialProject}
-                aria-label="Workspace name"
+                aria-label="Chat name"
                 className="h-10"
                 maxLength={200}
-                placeholder="What are you working on?"
+                placeholder="New chat"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                required
               />
+            </label>
+          )}
+          {!noProject && (
+            <label className={field}>
+              Runs in
+              <NativeSelect
+                aria-label="Chat folder"
+                className="h-10"
+                value={mode}
+                onChange={(e) => setMode(e.target.value as typeof mode)}
+              >
+                <option value="folder">Project folder (shared with its other chats)</option>
+                {refs?.git && (
+                  <>
+                    <option value="worktree">New Git worktree</option>
+                    <option value="existing">Existing worktree</option>
+                  </>
+                )}
+              </NativeSelect>
             </label>
           )}
           {!noProject && (
             <label className={field}>
               Agent
               <NativeSelect
-                aria-label="Workspace agent"
+                aria-label="Chat agent"
                 className="h-10"
                 value={agent}
                 onChange={(e) => setAgent(e.target.value)}
@@ -298,25 +313,9 @@ export function WorkspaceDialog({
               missing)
             </label>
           )}
-          {!noProject && (
-            <details className="advanced-options">
+          {!noProject && mode !== "folder" && (
+            <details className="advanced-options" open={mode === "existing"}>
               <summary>Advanced</summary>
-              <label className="settings-field">
-                Workspace
-                <NativeSelect
-                  aria-label="Workspace mode"
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value as typeof mode)}
-                >
-                  <option value="folder">Project folder (shared)</option>
-                  {refs?.git && (
-                    <>
-                      <option value="worktree">New isolated worktree</option>
-                      <option value="existing">Existing worktree</option>
-                    </>
-                  )}
-                </NativeSelect>
-              </label>
               {mode === "worktree" && (
                 <>
                   <label className="settings-field">
@@ -357,7 +356,7 @@ export function WorkspaceDialog({
                     <Input
                       aria-label="Branch override"
                       value={branch}
-                      placeholder={`kairo/${name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "task"}-…`}
+                      placeholder={`kairo/${(name.trim() || "New chat").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-…`}
                       onChange={(e) => setBranch(e.target.value)}
                     />
                   </label>
@@ -396,11 +395,10 @@ export function WorkspaceDialog({
               className="primary"
               disabled={
                 pending ||
-                (!noProject &&
-                  (loading || !refs || !name.trim() || (mode === "worktree" && !base.trim())))
+                (!noProject && (loading || !refs || (mode === "worktree" && !base.trim())))
               }
             >
-              {pending ? "Creating…" : noProject ? "Start chat" : "Create workspace"}
+              {pending ? "Creating…" : "Start chat"}
             </Button>
           </div>
         </form>

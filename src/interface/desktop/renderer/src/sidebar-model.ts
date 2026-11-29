@@ -14,7 +14,7 @@ export function projectMatches(path: string, query: string): boolean {
   return !needle || projectName(path).toLowerCase().includes(needle);
 }
 
-/** Every active workspace and chat the filter allows, pinned first, then most recent activity. */
+/** Every active chat the filter allows, pinned first, then most recent activity. */
 export function sidebarItems(
   groups: { path: string; workspaces: TaskWorkspace[] }[],
   chats: TaskWorkspace[],
@@ -27,8 +27,8 @@ export function sidebarItems(
       if (seen.has(item.id) || item.removedAt || item.archivedAt) return false;
       seen.add(item.id);
       if (filter === "all") return true;
-      if (filter === "none") return !!item.chat;
-      return !item.chat && item.repositoryPath === filter;
+      if (filter === "none") return !item.projectPath;
+      return item.projectPath === filter;
     })
     .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || activityAt(b) - activityAt(a));
 }

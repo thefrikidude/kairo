@@ -80,7 +80,7 @@ export function Sidebar({
   state?: DesktopBootstrap;
   groups: { path: string; workspaces: TaskWorkspace[] }[];
   chats: TaskWorkspace[];
-  /** Latest activity timestamp (ms) for a workspace, used to order the flat list newest first. */
+  /** Latest activity timestamp (ms) for a chat, used to order the flat list newest first. */
   activityAt(item: TaskWorkspace): number;
   renderWorkspace(item: TaskWorkspace): React.JSX.Element;
   menuHandlers(label: string, actions: ContextAction[]): React.HTMLAttributes<HTMLElement>;
@@ -159,7 +159,7 @@ export function Sidebar({
               <div
                 className="task-tree"
                 role="list"
-                aria-label={`Tasks of ${item.name ?? "this workspace"}`}
+                aria-label={`Tasks of ${item.name ?? "this chat"}`}
               >
                 {tasks.map((task) => (
                   <div key={task.id} role="listitem" className="flex flex-col">
@@ -176,7 +176,7 @@ export function Sidebar({
     "size-7 shrink-0 rounded-md p-0 text-muted-foreground hover:bg-[var(--sidebar-row-hover)] hover:text-foreground";
 
   return (
-    <aside className="sidebar" aria-label="Workspaces" hidden={hidden}>
+    <aside className="sidebar" aria-label="Chats and projects" hidden={hidden}>
       <div className="sidebar-header" />
       <nav className="sidebar-nav" aria-label="Quick actions">
         <Button
@@ -346,8 +346,8 @@ export function Sidebar({
                         </button>
                         <button
                           type="button"
-                          aria-label={`New workspace in ${label}`}
-                          title={`New workspace in ${label}`}
+                          aria-label={`New chat in ${label}`}
+                          title={`New chat in ${label}`}
                           disabled={pending}
                           onClick={(event) => {
                             event.stopPropagation();
@@ -411,10 +411,8 @@ export function Sidebar({
             variant="ghost"
             size="icon"
             className={toolbarIcon}
-            aria-label={
-              filteredProjectName ? `New workspace in ${filteredProjectName}` : "New chat"
-            }
-            title={filteredProjectName ? `New workspace in ${filteredProjectName}` : "New chat"}
+            aria-label={filteredProjectName ? `New chat in ${filteredProjectName}` : "New chat"}
+            title={filteredProjectName ? `New chat in ${filteredProjectName}` : "New chat"}
             disabled={pending}
             onClick={() => {
               if (filteredProjectName) setWorkspaceDialog(effectiveFilter);

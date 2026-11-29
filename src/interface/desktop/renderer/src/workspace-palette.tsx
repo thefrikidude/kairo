@@ -65,7 +65,7 @@ export function WorkspacePalette({
       : state.workspaces
           .filter((w) => !w.archivedAt && !w.removedAt)
           .flatMap((w) => {
-            const details = `${w.name} ${w.branch ?? ""} ${w.repositoryPath}`;
+            const details = `${w.name} ${w.branch ?? ""} ${w.projectPath ?? ""}`;
             return [
               {
                 id: w.id,
@@ -105,12 +105,12 @@ export function WorkspacePalette({
     <ModalFrame labelledBy="palette-title" blocked={false} onDismiss={close}>
       <div className="new-session-dialog workspace-palette">
         <h2 id="palette-title">
-          {kind === "file" ? "Quick open file" : "Jump to a workspace, tab or command"}
+          {kind === "file" ? "Quick open file" : "Jump to a chat, tab or command"}
         </h2>
         <Input
           autoFocus
           aria-label="Palette search"
-          placeholder={kind === "file" ? "Search filenames…" : "Search workspaces, tabs, commands…"}
+          placeholder={kind === "file" ? "Search filenames…" : "Search chats, tabs, commands…"}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -149,7 +149,7 @@ export function WorkspacePalette({
             {loading
               ? "Searching…"
               : kind === "file" && !query
-                ? "Type a filename to search this workspace."
+                ? "Type a filename to search this chat's folder."
                 : "No matches"}
           </p>
         )}

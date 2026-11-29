@@ -1,10 +1,55 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Database from "better-sqlite3";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteTerminalSessionStore } from "./sqlite-terminal-session-store.js";
+import { migrateToVersion12 } from "./workspace-migrations.js";
+
+/**
+ * A database as version 12 left it, when Kairo still stored workspaces. Tests that need an
+ * older version undo the later migrations by hand and set `user_version`.
+ */
+function legacyDatabase(path: string): Database.Database {
+  const db = new Database(path);
+  migrateToVersion12(db);
+  return db;
+}
+
+type LegacyWorkspace = {
+  id: string;
+  repositoryPath: string;
+  directory: string;
+  kind?: string;
+  branch?: string;
+  managed?: boolean;
+  chat?: boolean;
+  name?: string;
+  parentChatId?: string;
+  createdAt?: number;
+};
+
+function insertWorkspace(db: Database.Database, row: LegacyWorkspace): void {
+  db.prepare(
+    `INSERT INTO task_workspaces(id, repository_path, directory, kind, branch, managed, chat, name,
+      parent_chat_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    row.id,
+    row.repositoryPath,
+    row.directory,
+    row.kind ?? "folder",
+    row.branch ?? null,
+    row.managed ? 1 : 0,
+    row.chat ? 1 : 0,
+    row.name ?? row.id,
+    row.parentChatId ?? null,
+    row.createdAt ?? 1,
+  );
+}
+
+const backups = async (root: string) =>
+  (await readdir(root)).filter((name) => name.includes(".backup-"));
 
 test("terminal migration deletes legacy chat data once and preserves workspace ownership and native sessions", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
@@ -16,9 +61,9 @@ test("terminal migration deletes legacy chat data once and preserves workspace o
   legacy.close();
   let store = await SqliteTerminalSessionStore.open(path);
   try {
-    const workspace = store.registerWorkspace({
+    const workspace = store.addChat({
       directory: root,
-      repositoryPath: root,
+      projectPath: root,
       kind: "worktree",
       managed: true,
       branch: "task-a",
@@ -81,6 +126,7 @@ test("workspace metadata migration is additive and preserves names, pins, tabs, 
   let store = await SqliteTerminalSessionStore.open(path);
   try {
     assert.equal(store.workspace("workspace")?.name, "kairo/task");
+    assert.equal(store.workspace("workspace")?.projectPath, "/project");
     store.setActiveSession("session");
     store.updateWorkspace("workspace", { name: "Task name", pinned: true, archivedAt: 456 });
     store.savePreferences({
@@ -107,7 +153,7 @@ test("workspace metadata migration is additive and preserves names, pins, tabs, 
   }
 });
 
-test("numbered migration adds transport, chat flag and chat history to an older database exactly once", async () => {
+test("numbered migration adds transport and chat history, and finds chats made before the flag by their folder", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-chat-migrate-"));
   const path = join(root, "state.sqlite");
   const legacy = new Database(path);
@@ -116,7 +162,7 @@ test("numbered migration adds transport, chat flag and chat history to an older 
     kind TEXT NOT NULL, branch TEXT, base_commit TEXT, managed INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL, removed_at INTEGER);
     CREATE TABLE terminal_sessions(id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, agent_id TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, archived_at INTEGER, native_session_json TEXT);
-    INSERT INTO task_workspaces VALUES ('chat-1', '/state/chats', '/state/chats/aaaa', 'folder', NULL, NULL, 0, 1, NULL);
+    INSERT INTO task_workspaces VALUES ('chat-1', '${join(root, "chats")}', '${join(root, "chats", "aaaa")}', 'folder', NULL, NULL, 0, 1, NULL);
     INSERT INTO task_workspaces VALUES ('project-1', '/project', '/project', 'folder', NULL, NULL, 0, 2, NULL);
     INSERT INTO terminal_sessions VALUES ('session', 'project-1', 'codex', 'Agent', 1, 1, NULL, NULL);`);
   legacy.close();
@@ -124,14 +170,15 @@ test("numbered migration adds transport, chat flag and chat history to an older 
   try {
     assert.equal(store.get("session")?.transport, "pty");
     assert.equal(store.get("session")?.delegatedFrom, undefined);
-    // Chats made before the flag are recognised by where they live, and projects are not.
-    store.markChats("/state/chats");
-    assert.equal(store.workspace("chat-1")?.chat, true);
-    assert.equal(store.workspace("project-1")?.chat, false);
+    // Chats made before the flag are recognised by where they live: they have no project.
+    assert.equal(store.workspace("chat-1")?.projectPath, undefined);
+    assert.equal(store.workspace("project-1")?.projectPath, "/project");
+    assert.deepEqual(store.projects(), ["/project"]);
     store.close();
     // Opening again must not repeat the migration.
     store = await SqliteTerminalSessionStore.open(path);
-    assert.equal(store.workspace("chat-1")?.chat, true);
+    assert.equal(store.workspace("chat-1")?.projectPath, undefined);
+    assert.equal(store.workspace("project-1")?.projectPath, "/project");
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });
@@ -142,12 +189,10 @@ test("chat history is ordered, keeps the selected agent, imports older threads o
   const root = await mkdtemp(join(tmpdir(), "kairo-chat-events-"));
   const store = await SqliteTerminalSessionStore.open(join(root, "state.sqlite"));
   try {
-    const chat = store.registerWorkspace({
-      repositoryPath: "/state/chats",
+    const chat = store.addChat({
       directory: "/state/chats/one",
       kind: "folder",
       managed: false,
-      chat: true,
     });
     assert.deepEqual(store.chatThread(chat.id), { agentId: undefined, events: [] });
     store.appendChat(chat.id, [{ kind: "user", text: "hello" }], "claude");
@@ -171,12 +216,10 @@ test("chat history is ordered, keeps the selected agent, imports older threads o
       events: [{ id: "", kind: "user", text: "old", createdAt: 0 }],
     });
     assert.equal(store.chatThread(chat.id).events.length, 3);
-    const other = store.registerWorkspace({
-      repositoryPath: "/state/chats",
+    const other = store.addChat({
       directory: "/state/chats/two",
       kind: "folder",
       managed: false,
-      chat: true,
     });
     store.importChat(other.id, {
       agentId: "codex",
@@ -184,7 +227,7 @@ test("chat history is ordered, keeps the selected agent, imports older threads o
     });
     assert.equal(store.chatThread(other.id).agentId, "codex");
     assert.equal(store.chatThread(other.id).events[0]?.text, "kept");
-    assert.throws(() => store.appendChat("missing", []), /Workspace not found/);
+    assert.throws(() => store.appendChat("missing", []), /Chat not found/);
     store.deleteChat(chat.id);
     assert.deepEqual(store.chatThread(chat.id).events, []);
     assert.equal(store.chatThread(other.id).events.length, 1);
@@ -199,12 +242,10 @@ test("a chat keeps its agent session and chosen settings across a restart withou
   const path = join(root, "state.sqlite");
   let store = await SqliteTerminalSessionStore.open(path);
   try {
-    const chat = store.registerWorkspace({
-      repositoryPath: "/state/chats",
+    const chat = store.addChat({
       directory: "/state/chats/state",
       kind: "folder",
       managed: false,
-      chat: true,
     });
     assert.deepEqual(store.chatAgentState(chat.id), {
       agentId: undefined,
@@ -258,33 +299,33 @@ test("agent commands are remembered per folder with an agent-wide fallback", asy
 test("tasks and parent links are added to a version 4 database, and survive a restart", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-task-migrate-"));
   const path = join(root, "state.sqlite");
-  let store = await SqliteTerminalSessionStore.open(path);
-  const make = (directory: string, parentChatId?: string) =>
-    store.registerWorkspace({
-      repositoryPath: root,
-      directory,
-      kind: "folder",
-      managed: false,
-      chat: true,
-      parentChatId,
-    });
-  const parent = make(join(root, "parent"));
-  store.appendChat(parent.id, [{ kind: "user", text: "keep me" }], "claude");
-  store.close();
-  // Put the database back to how version 4 left it.
-  const legacy = new Database(path);
-  legacy.exec(
-    `DROP TABLE chat_agent_sessions; DROP TABLE chat_handoffs; DROP TABLE agent_choices; DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id; ALTER TABLE task_workspaces DROP COLUMN host_id; DROP TABLE remote_workspaces; DROP TABLE hosts;`,
-  );
-  // A version 4 chat keeps its agent's conversation in the thread row.
+  // Build the database as version 4 left it: a chat whose agent conversation is in its thread row.
+  const legacy = legacyDatabase(path);
+  insertWorkspace(legacy, {
+    id: "parent",
+    repositoryPath: join(root, "parent"),
+    directory: join(root, "parent"),
+    chat: true,
+  });
   legacy
     .prepare(
-      "UPDATE chat_threads SET acp_agent_id='claude', acp_session_id='s1' WHERE workspace_id=?",
+      "INSERT INTO chat_events(workspace_id, seq, id, kind, text, created_at) VALUES ('parent', 1, 'e1', 'user', 'keep me', 1)",
     )
-    .run(parent.id);
+    .run();
+  legacy
+    .prepare(
+      "INSERT INTO chat_threads(workspace_id, agent_id, acp_agent_id, acp_session_id) VALUES ('parent', 'claude', 'claude', 's1')",
+    )
+    .run();
+  legacy.exec(
+    `DROP TABLE chat_agent_sessions; DROP TABLE chat_handoffs; DROP TABLE agent_choices; DROP TABLE chat_tool_calls; ALTER TABLE chat_events DROP COLUMN tool_call_id; DROP TABLE agent_config; DROP TABLE delegated_tasks; ALTER TABLE task_workspaces DROP COLUMN parent_chat_id; ALTER TABLE task_workspaces DROP COLUMN host_id; DROP TABLE remote_workspaces; DROP TABLE hosts; DROP TABLE chat_event_agents;`,
+  );
   legacy.pragma("user_version = 4");
   legacy.close();
-  store = await SqliteTerminalSessionStore.open(path);
+  const parent = { id: "parent" };
+  let store = await SqliteTerminalSessionStore.open(path);
+  const make = (directory: string, parentChatId?: string) =>
+    store.addChat({ directory, kind: "folder", managed: false, parentChatId });
   try {
     assert.equal(store.chatThread(parent.id).events[0]?.text, "keep me");
     assert.equal(store.chatThread(parent.id).events[0]?.seq, 1);
@@ -371,12 +412,10 @@ test("chat summaries give each conversation's last message", async () => {
   const store = await SqliteTerminalSessionStore.open(join(root, "state.sqlite"));
   try {
     const make = (directory: string) =>
-      store.registerWorkspace({
-        repositoryPath: root,
+      store.addChat({
         directory,
         kind: "folder",
         managed: false,
-        chat: true,
       });
     const a = make(join(root, "a"));
     const b = make(join(root, "b"));
@@ -416,12 +455,10 @@ test("a tool call's record is linked to its chat event, updated in place, and cu
   const path = join(root, "state.sqlite");
   let store = await SqliteTerminalSessionStore.open(path);
   try {
-    const chat = store.registerWorkspace({
-      repositoryPath: root,
+    const chat = store.addChat({
       directory: join(root, "c"),
       kind: "folder",
       managed: false,
-      chat: true,
     });
     store.appendChat(
       chat.id,
@@ -474,31 +511,24 @@ test("a tool call's record is linked to its chat event, updated in place, and cu
   }
 });
 
-test("a database from before hosts existed opens with every workspace on the local host, once", async () => {
+test("a database from before hosts existed opens with every chat on the local host, once", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
   const path = join(root, "sessions.sqlite");
-  let store = await SqliteTerminalSessionStore.open(path);
-  const workspace = store.registerWorkspace({
-    directory: root,
-    repositoryPath: root,
-    kind: "folder",
-    managed: false,
-  });
-  store.close();
-  // Put the database back to how version 9 left it, before workspaces had a host.
-  const legacy = new Database(path);
+  // Build the database as version 9 left it, before workspaces had a host.
+  const legacy = legacyDatabase(path);
+  insertWorkspace(legacy, { id: "workspace", repositoryPath: root, directory: root });
   legacy.exec(
-    "ALTER TABLE task_workspaces DROP COLUMN host_id; DROP TABLE remote_workspaces; DROP TABLE hosts;",
+    "ALTER TABLE task_workspaces DROP COLUMN host_id; DROP TABLE remote_workspaces; DROP TABLE hosts; DROP TABLE chat_event_agents;",
   );
   legacy.pragma("user_version = 9");
   legacy.close();
-  store = await SqliteTerminalSessionStore.open(path);
+  let store = await SqliteTerminalSessionStore.open(path);
   try {
-    assert.equal(store.workspace(workspace.id)?.hostId, "local");
+    assert.equal(store.workspace("workspace")?.hostId, "local");
     store.close();
     // Opening again must not repeat the migration or change the host.
     store = await SqliteTerminalSessionStore.open(path);
-    assert.equal(store.workspace(workspace.id)?.hostId, "local");
+    assert.equal(store.workspace("workspace")?.hostId, "local");
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });
@@ -508,62 +538,63 @@ test("a database from before hosts existed opens with every workspace on the loc
 test("chat agent order survives a version 11 database and later appends", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-chat-agents-"));
   const path = join(root, "state.sqlite");
-  let store = await SqliteTerminalSessionStore.open(path);
-  const chat = (directory: string) =>
-    store.registerWorkspace({
+  // Build the database as version 11 left it, before the agent list was kept on append.
+  const legacy = legacyDatabase(path);
+  for (const id of ["a", "b"])
+    insertWorkspace(legacy, {
+      id,
       repositoryPath: root,
-      directory: join(root, directory),
-      kind: "folder",
-      managed: false,
+      directory: join(root, id),
       chat: true,
     });
-  const a = chat("a");
-  const b = chat("b");
-  store.appendChat(a.id, [{ kind: "agent", text: "one", agentId: "claude" }], "claude");
-  store.appendChat(a.id, [{ kind: "agent", text: "two", agentId: "codex" }], "codex");
-  store.appendChat(a.id, [{ kind: "agent", text: "three", agentId: "claude" }], "claude");
-  store.appendChat(b.id, [{ kind: "agent", text: "only", agentId: "opencode" }], "opencode");
-  store.close();
-  // Put the database back to how version 11 left it, before the agent list was kept on append.
-  const legacy = new Database(path);
-  legacy.exec("DROP TABLE chat_event_agents;");
+  legacy.exec(`
+    INSERT INTO chat_threads(workspace_id, agent_id) VALUES ('a', 'claude'), ('b', 'opencode');
+    INSERT INTO chat_events(workspace_id, seq, id, kind, text, agent_id, created_at)
+      VALUES ('a', 1, 'e1', 'agent', 'one', 'claude', 1), ('a', 2, 'e2', 'agent', 'two', 'codex', 2),
+             ('a', 3, 'e3', 'agent', 'three', 'claude', 3), ('b', 1, 'e4', 'agent', 'only', 'opencode', 4);
+    DROP TABLE chat_event_agents;`);
   legacy.pragma("user_version = 11");
   legacy.close();
-  store = await SqliteTerminalSessionStore.open(path);
+  const store = await SqliteTerminalSessionStore.open(path);
   const agents = () =>
     Object.fromEntries(store.chatSummaries().map((entry) => [entry.workspaceId, entry.agentIds]));
   try {
-    assert.deepEqual(agents(), { [a.id]: ["codex", "claude"], [b.id]: ["opencode"] });
+    assert.deepEqual(agents(), { a: ["codex", "claude"], b: ["opencode"] });
     // The selected agent goes last even when another agent wrote more recently.
-    store.appendChat(a.id, [{ kind: "agent", text: "four", agentId: "codex" }], "claude");
-    assert.deepEqual(agents()[a.id], ["codex", "claude"]);
-    store.appendChat(a.id, [{ kind: "user", text: "five" }], "codex");
-    assert.deepEqual(agents()[a.id], ["claude", "codex"]);
-    store.deleteChat(b.id);
-    store.appendChat(b.id, [{ kind: "agent", text: "again", agentId: "claude" }], "claude");
-    assert.deepEqual(agents()[b.id], ["claude"]);
+    store.appendChat("a", [{ kind: "agent", text: "four", agentId: "codex" }], "claude");
+    assert.deepEqual(agents().a, ["codex", "claude"]);
+    store.appendChat("a", [{ kind: "user", text: "five" }], "codex");
+    assert.deepEqual(agents().a, ["claude", "codex"]);
+    store.deleteChat("b");
+    store.appendChat("b", [{ kind: "agent", text: "again", agentId: "claude" }], "claude");
+    assert.deepEqual(agents().b, ["claude"]);
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("a new workspace is on the local host and stays there when registered again", async () => {
+test("a new chat is on the local host, and adding the same folder again makes another chat", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
   const path = join(root, "sessions.sqlite");
   let store = await SqliteTerminalSessionStore.open(path);
   try {
-    const input = {
-      directory: root,
-      repositoryPath: root,
-      kind: "folder",
-      managed: false,
-    } as const;
-    const first = store.registerWorkspace(input);
+    const input = { directory: root, projectPath: root, kind: "folder", managed: false } as const;
+    const first = store.addChat(input);
     assert.equal(first.hostId, "local");
     store.close();
     store = await SqliteTerminalSessionStore.open(path);
-    assert.equal(store.registerWorkspace(input).id, first.id);
+    const second = store.addChat({ ...input, name: "Second" });
+    // Chats share a project folder; each keeps its own identity and name.
+    assert.notEqual(second.id, first.id);
+    assert.deepEqual(
+      store.workspaces().map((chat) => [chat.id, chat.directory, chat.name]),
+      [
+        [second.id, root, "Second"],
+        [first.id, root, first.name],
+      ],
+    );
+    assert.deepEqual(store.projects(), [root]);
     assert.equal(store.workspace(first.id)?.hostId, "local");
   } finally {
     store.close();
@@ -574,14 +605,14 @@ test("a new workspace is on the local host and stays there when registered again
 test("a version 10 database gains the local host once, and no other host", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
   const path = join(root, "sessions.sqlite");
-  let store = await SqliteTerminalSessionStore.open(path);
-  store.close();
-  // Put the database back to how version 10 left it, before the hosts table existed.
-  const legacy = new Database(path);
-  legacy.exec("DROP TABLE IF EXISTS remote_workspaces; DROP TABLE IF EXISTS hosts;");
+  // Build the database as version 10 left it, before the hosts table existed.
+  const legacy = legacyDatabase(path);
+  legacy.exec(
+    "DROP TABLE IF EXISTS remote_workspaces; DROP TABLE IF EXISTS hosts; DROP TABLE chat_event_agents;",
+  );
   legacy.pragma("user_version = 10");
   legacy.close();
-  store = await SqliteTerminalSessionStore.open(path);
+  let store = await SqliteTerminalSessionStore.open(path);
   try {
     assert.deepEqual(
       store.hosts().map((host) => [host.id, host.kind]),
@@ -660,6 +691,161 @@ test("agent orchestration setting persists across restarts", async () => {
     assert.equal(store.orchestratorEnabled(), true);
     store.setOrchestratorEnabled(false);
     assert.equal(store.orchestratorEnabled(), false);
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("workspaces become chats in their projects, keeping history, terminals and tasks, after a backup", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-chats-migrate-"));
+  const path = join(root, "sessions.sqlite");
+  const chats = join(root, "chats");
+  const legacy = legacyDatabase(path);
+  insertWorkspace(legacy, {
+    id: "chat",
+    repositoryPath: chats,
+    directory: join(chats, "a"),
+    chat: true,
+  });
+  // Made before chats had a flag: only its folder says it is a chat.
+  insertWorkspace(legacy, { id: "old-chat", repositoryPath: chats, directory: join(chats, "b") });
+  insertWorkspace(legacy, {
+    id: "checkout",
+    repositoryPath: "/repo",
+    directory: "/repo",
+    kind: "checkout",
+    branch: "main",
+    createdAt: 2,
+  });
+  insertWorkspace(legacy, {
+    id: "worktree",
+    repositoryPath: "/repo",
+    directory: "/repo-trees/feature",
+    kind: "worktree",
+    branch: "kairo/feature",
+    managed: true,
+    name: "Feature",
+    createdAt: 3,
+  });
+  insertWorkspace(legacy, { id: "terminals", repositoryPath: "/other", directory: "/other" });
+  // A delegated child that ran in its own private folder.
+  insertWorkspace(legacy, {
+    id: "child",
+    repositoryPath: chats,
+    directory: join(chats, "c"),
+    chat: true,
+    parentChatId: "worktree",
+  });
+  legacy.exec(`
+    INSERT INTO terminal_sessions(id, workspace_id, agent_id, title, created_at, updated_at, native_session_json)
+      VALUES ('s1', 'checkout', 'codex', 'Codex', 1, 1, '{"id":"native-1"}'),
+             ('s2', 'worktree', 'claude', 'Claude', 1, 1, '{"id":"native-2"}'),
+             ('s3', 'terminals', 'codex', 'Shell', 1, 1, NULL);
+    INSERT INTO chat_threads(workspace_id, agent_id) VALUES ('chat', 'claude'), ('child', 'codex');
+    INSERT INTO chat_events(workspace_id, seq, id, kind, text, agent_id, created_at)
+      VALUES ('chat', 1, 'e1', 'user', 'hello', 'claude', 1), ('chat', 2, 'e2', 'agent', 'hi', 'claude', 2),
+             ('child', 1, 'e3', 'user', 'do the task', 'codex', 3);
+    INSERT INTO chat_agent_sessions(workspace_id, agent_id, session_id) VALUES ('chat', 'claude', 'acp-1');
+    INSERT INTO delegated_tasks(id, parent_chat_id, child_chat_id, title, status, work_directory, created_at)
+      VALUES ('t1', 'worktree', 'child', 'Task', 'running', '/repo-trees/feature', 1);
+    INSERT INTO registered_projects(repository_path, added_at) VALUES ('/repo', 1);
+    INSERT INTO workspace_projects(repository_path, preferences_json)
+      VALUES ('/repo', '{"repositoryPath":"/repo","setupScript":"pnpm install","copyPaths":[]}');
+    INSERT INTO chat_event_agents(workspace_id, agent_id, last_seq) VALUES ('chat', 'claude', 2);
+    INSERT INTO desktop_state(key, value) VALUES ('active_workspace', 'worktree');`);
+  legacy.close();
+
+  const check = (store: SqliteTerminalSessionStore) => {
+    const byId = new Map(store.workspaces().map((chat) => [chat.id, chat]));
+    assert.deepEqual(
+      ["chat", "old-chat", "checkout", "worktree", "terminals", "child"].map((id) => [
+        id,
+        byId.get(id)?.projectPath,
+      ]),
+      [
+        ["chat", undefined],
+        ["old-chat", undefined],
+        ["checkout", "/repo"],
+        ["worktree", "/repo"],
+        ["terminals", "/other"],
+        // A child runs for its parent's project, wherever its folder is.
+        ["child", "/repo"],
+      ],
+    );
+    assert.equal(byId.size, 6);
+    assert.equal(byId.get("worktree")?.name, "Feature");
+    assert.equal(byId.get("worktree")?.managed, true);
+    assert.equal(byId.get("worktree")?.branch, "kairo/feature");
+    assert.equal(byId.get("child")?.parentChatId, "worktree");
+    assert.ok([...byId.values()].every((chat) => chat.hostId === "local"));
+    assert.deepEqual(
+      store.list().map((session) => [session.id, session.workspaceId, session.nativeSession?.id]),
+      [
+        ["s1", "checkout", "native-1"],
+        ["s2", "worktree", "native-2"],
+        ["s3", "terminals", undefined],
+      ].sort(),
+    );
+    assert.deepEqual(
+      store.chatThread("chat").events.map((event) => event.text),
+      ["hello", "hi"],
+    );
+    assert.equal(store.chatThread("chat").agentId, "claude");
+    assert.equal(store.chatThread("child").events[0]?.text, "do the task");
+    assert.equal(store.chatAgentSession("chat", "claude"), "acp-1");
+    assert.deepEqual(
+      store.chatSummaries().find((entry) => entry.workspaceId === "chat")?.agentIds,
+      ["claude"],
+    );
+    assert.equal(store.taskByChild("child")?.parentChatId, "worktree");
+    assert.deepEqual([...store.projects()].sort(), ["/other", "/repo"]);
+    assert.equal(store.preferences("/repo").setupScript, "pnpm install");
+    assert.equal(store.activeWorkspaceId(), "worktree");
+  };
+
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    check(store);
+    const saved = await backups(root);
+    assert.equal(saved.length, 1);
+    assert.match(saved[0]!, /^sessions\.sqlite\.backup-v12-/);
+    // The backup is the database exactly as it was, so it can be put back by hand.
+    const backup = new Database(join(root, saved[0]!), { readonly: true });
+    assert.equal(backup.pragma("user_version", { simple: true }), 12);
+    assert.deepEqual(backup.prepare("SELECT count(*) AS n FROM task_workspaces").get(), { n: 6 });
+    backup.close();
+    store.close();
+    // Opening again neither migrates nor backs up again.
+    store = await SqliteTerminalSessionStore.open(path);
+    check(store);
+    assert.equal((await backups(root)).length, 1);
+    const inspect = new Database(path, { readonly: true });
+    assert.equal(inspect.pragma("user_version", { simple: true }), 13);
+    assert.deepEqual(
+      inspect
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('task_workspaces','remote_workspaces','registered_projects','workspace_projects','workspace_operations')",
+        )
+        .all(),
+      [],
+    );
+    inspect.close();
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a new database is not backed up", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-fresh-"));
+  const path = join(root, "sessions.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  try {
+    store.addChat({ directory: root, kind: "folder", managed: false });
+    store.close();
+    store = await SqliteTerminalSessionStore.open(path);
+    assert.deepEqual(await backups(root), []);
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });

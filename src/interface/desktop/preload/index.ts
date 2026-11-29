@@ -33,8 +33,7 @@ const api: DesktopApi = {
   pickWorkspace: () => invoke("workspace:pick"),
   selectWorkspace: (id) => invoke("workspace:select", id),
   openSession: (id) => invoke("session:open", id),
-  newSession: (agentId, workspace, selection) =>
-    invoke("session:new", agentId, workspace, selection),
+  newSession: (agentId, chatId) => invoke("session:new", agentId, chatId),
   startSession: (id, mode) => invoke("session:start", id, mode),
   stopSession: (id) => invoke("session:stop", id),
   setNativeSession: (id, nativeSession) => invoke("session:native", id, nativeSession),

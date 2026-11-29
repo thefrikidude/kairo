@@ -3,12 +3,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import type { GitWorktree, TaskWorkspace, ProjectRefs } from "../../domain/task-workspace.js";
+import type { FolderDescription, GitWorktree, ProjectRefs } from "../../domain/task-workspace.js";
 import { stateDir } from "../filesystem/platform-paths.js";
 
 const execute = promisify(execFile);
 const git = process.platform === "darwin" ? "/usr/bin/git" : "git";
-type WorkspaceDescription = Omit<TaskWorkspace, "id" | "createdAt" | "removedAt">;
+type WorkspaceDescription = FolderDescription;
 
 async function command(directory: string, args: string[], signal?: AbortSignal): Promise<string> {
   try {
@@ -253,7 +253,7 @@ export class GitWorkspaces {
     return this.describe(directory);
   }
 
-  async remove(workspace: TaskWorkspace): Promise<void> {
+  async remove(workspace: FolderDescription): Promise<void> {
     if (!workspace.managed || workspace.kind !== "worktree")
       throw new Error("Only worktrees created by Kairo can be removed here.");
     await this.serialize(workspace.repositoryPath, async () => {

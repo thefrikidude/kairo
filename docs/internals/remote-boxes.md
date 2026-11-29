@@ -4,8 +4,8 @@ Agents get isolated Linux **boxes** managed from Kairo: free local Docker boxes 
 servers and cloud providers able to plug in later. A hosted Kairo service (accounts, billing, our
 own backend) is out of scope. Terms are defined in [GLOSSARY.md](../../GLOSSARY.md).
 
-**Built so far:** the Linux daemon bundle (`pnpm daemon:bundle:linux`), `hostId` on workspaces
-(always `local`) and the host and cached workspace tables. Everything else below is not built.
+**Built so far:** the Linux daemon bundle (`pnpm daemon:bundle:linux`), `hostId` on chats and
+projects (always `local`) and the host and cached chat tables. Everything else below is not built.
 
 ## Decisions
 
@@ -41,11 +41,11 @@ template snapshot carries the sign-in to boxes made from it.
 Repositories sit on the box's own filesystem, with no bind mounts of Mac folders. Agents cannot
 touch the user's files, Git and installs run at native Linux speed, and macOS and Linux
 dependencies never collide. So "Open in Cursor", "Reveal in Finder" and local folder pickers are
-unavailable for box workspaces.
+unavailable for chats on a box.
 
-### Cache workspace metadata locally
+### Cache chat metadata locally
 
-The Mac's database keeps the host list and a little metadata per workspace (id, name, branch, host,
+The Mac's database keeps the host list and a little metadata per chat (id, name, branch, host,
 last active), refreshed on each connection, so a stopped box still shows what is in it. Code,
 terminal output and chat history stay in the box's own database.
 
@@ -66,7 +66,7 @@ terminal output and chat history stay in the box's own database.
 - **Managing boxes:** a short list for stopping, starting, deleting and updating the template.
 
 Terminals, chats, Git review, file browsing and the daemon protocol do not change; they run on
-whichever host owns the workspace.
+whichever host owns the chat.
 
 ## Remaining build order
 

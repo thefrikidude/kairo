@@ -66,10 +66,10 @@ test("ages are short", () => {
   assert.equal(ago(now - 2 * 86_400_000, now), "2d");
 });
 
-test("terminal agents are listed once per workspace and marked as guessed", () => {
+test("terminal agents are listed once per chat and marked as guessed", () => {
   const workspace = (id: string) => ({
     id,
-    repositoryPath: `/code/${id}`,
+    projectPath: `/code/${id}`,
     directory: `/code/${id}`,
     kind: "folder" as const,
     managed: false,

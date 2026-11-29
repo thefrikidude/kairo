@@ -6,7 +6,7 @@ import { projectMatches, sidebarItems } from "./sidebar-model.js";
 const item = (id: string, extra: Partial<TaskWorkspace> = {}) =>
   ({
     id,
-    repositoryPath: "/private/var/repos/kairo",
+    projectPath: "/private/var/repos/kairo",
     directory: `/tmp/${id}`,
     kind: "folder",
     managed: false,
@@ -25,9 +25,12 @@ const groups = [
   },
   { path: "/private/var/repos/other", workspaces: [] },
 ];
-const chats = [item("chat", { chat: true }), item("pinnedChat", { chat: true, pinned: true })];
+const chats = [
+  item("chat", { projectPath: undefined }),
+  item("pinnedChat", { projectPath: undefined, pinned: true }),
+];
 
-test("pinned chats and workspaces lead the list under every filter they belong to", () => {
+test("pinned chats lead the list under every filter they belong to", () => {
   assert.deepEqual(ids(sidebarItems(groups, chats, "all", at)), [
     "pinnedWs",
     "pinnedChat",
@@ -43,7 +46,7 @@ test("pinned chats and workspaces lead the list under every filter they belong t
 });
 
 test("archived and removed items stay out of the list", () => {
-  const list = [...chats, item("gone", { chat: true, archivedAt: 1 })];
+  const list = [...chats, item("gone", { projectPath: undefined, archivedAt: 1 })];
   assert.deepEqual(ids(sidebarItems([], list, "all", at)), ["pinnedChat", "chat"]);
 });
 

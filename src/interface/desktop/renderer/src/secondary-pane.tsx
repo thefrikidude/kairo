@@ -37,12 +37,12 @@ export function SecondaryPane({
   return (
     <section
       className="pane pane-secondary flex min-h-0 min-w-0 flex-1 flex-col"
-      aria-label={`${workspace?.name ?? "Workspace"} pane`}
+      aria-label={`${workspace?.name ?? "Chat"} pane`}
       onPointerDownCapture={onFocus}
     >
       <header className={`topbar ${first ? "topbar-first" : ""}`}>
         <WorkspaceTitle
-          name={workspace?.name ?? workspace?.branch ?? "Workspace"}
+          name={workspace?.name ?? workspace?.branch ?? "Chat"}
           actions={actions}
           disabled={!workspace || !!workspace.archivedAt}
           onRename={onRename}

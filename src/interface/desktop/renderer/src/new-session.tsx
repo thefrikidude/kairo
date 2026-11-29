@@ -138,13 +138,13 @@ export function NewSession({
           </button>
           {project && refs?.git && (
             <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-2">
-              <span className="text-sm text-muted-foreground">Workspace</span>
+              <span className="text-sm text-muted-foreground">Runs in</span>
               <Select value={mode} onValueChange={(value) => setMode(value as typeof mode)}>
-                <SelectTrigger aria-label="Workspace type" className="h-8 border-0 text-sm">
+                <SelectTrigger aria-label="Chat folder" className="h-8 border-0 text-sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="worktree">Isolated worktree</SelectItem>
+                  <SelectItem value="worktree">New Git worktree</SelectItem>
                   <SelectItem value="folder">Project folder (shared)</SelectItem>
                 </SelectContent>
               </Select>
