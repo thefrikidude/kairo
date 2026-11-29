@@ -69,7 +69,7 @@ export function Sidebar({
   menuHandlers,
   projectActions,
   action,
-  createChat,
+  chooseNewChat,
   onSearch,
   setWorkspaceDialog,
   setOperationId,
@@ -86,8 +86,8 @@ export function Sidebar({
   menuHandlers(label: string, actions: ContextAction[]): React.HTMLAttributes<HTMLElement>;
   projectActions(path: string): ContextAction[];
   action(operation: () => Promise<DesktopBootstrap | undefined>): Promise<void>;
-  /** Starts a chat on this computer right away. */
-  createChat(): void;
+  /** Asks where a new chat should run, leading with `current` when given. */
+  chooseNewChat(current?: string): void;
   onSearch(): void;
   setWorkspaceDialog(path: string): void;
   setOperationId(id: string): void;
@@ -411,13 +411,10 @@ export function Sidebar({
             variant="ghost"
             size="icon"
             className={toolbarIcon}
-            aria-label={filteredProjectName ? `New chat in ${filteredProjectName}` : "New chat"}
-            title={filteredProjectName ? `New chat in ${filteredProjectName}` : "New chat"}
+            aria-label="New chat"
+            title="New chat"
             disabled={pending}
-            onClick={() => {
-              if (filteredProjectName) setWorkspaceDialog(effectiveFilter);
-              else createChat();
-            }}
+            onClick={() => chooseNewChat(filteredProjectName ? effectiveFilter : undefined)}
           >
             <SquarePen className="size-4" aria-hidden="true" />
           </Button>

@@ -5,6 +5,15 @@ export type ProjectFilter = "all" | "none" | string;
 
 export const projectName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
+/** Compact parent location for a folder, shortening the home directory and deep paths. */
+export function shortParentPath(path: string): string {
+  const parent = path.replace(/[\\/][^\\/]+[\\/]?$/, "").replace(/^\/(?:Users|home)\/[^/]+/, "~");
+  if (!parent) return "";
+  const parts = parent.split(/[\\/]/).filter(Boolean);
+  if (parent.startsWith("~")) return parts.length <= 2 ? parent : `~/…/${parts.at(-1)}`;
+  return parts.length <= 2 ? parent : `…/${parts.at(-1)}`;
+}
+
 /**
  * Whether a project matches the filter search. Only the name counts: every project shares
  * parent folders such as /Users or /private/var, so a short query would match them all.
@@ -31,4 +40,21 @@ export function sidebarItems(
       return item.projectPath === filter;
     })
     .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || activityAt(b) - activityAt(a));
+}
+
+/**
+ * Projects with the most recently active chat first. Archived chats still count; a project with
+ * no chats follows, newest added first (`paths` is in the order they were added).
+ */
+export function recentProjects(
+  paths: string[],
+  chats: TaskWorkspace[],
+  activityAt: (item: TaskWorkspace) => number,
+): string[] {
+  const latest = new Map<string, number>();
+  for (const item of chats) {
+    if (!item.projectPath || item.removedAt) continue;
+    latest.set(item.projectPath, Math.max(latest.get(item.projectPath) ?? 0, activityAt(item)));
+  }
+  return [...paths].reverse().sort((a, b) => (latest.get(b) ?? 0) - (latest.get(a) ?? 0));
 }

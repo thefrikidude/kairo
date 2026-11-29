@@ -97,15 +97,12 @@ export async function seedThread(
  * this UI and whichever agent is selected. Transport to agents (ACP) and hand-off between
  * them (A2A) plug in where messages are sent and where the agent is switched.
  */
-export type Recent = { id: string; title: string; detail: string };
-
 export function HomeScreen({
   pending = false,
   chatId,
   location,
   agents = [],
-  recents = [],
-  onOpenRecent,
+  onOpenChat,
   onShowBackground,
   onOpenProject,
   onNewChat,
@@ -118,9 +115,8 @@ export function HomeScreen({
   /** Where this chat lives, for example "This computer" or a project name. */
   location?: string;
   agents?: { id: string; name: string }[];
-  /** Sessions to pick up again, shown under the empty chat's composer. */
-  recents?: Recent[];
-  onOpenRecent?(id: string): void;
+  /** Opens another chat, such as one running a task. */
+  onOpenChat?(id: string): void;
   /** Opens the panel that follows commands the agent left running in the background. */
   onShowBackground?(): void;
   onOpenProject?(): void;
@@ -143,6 +139,7 @@ export function HomeScreen({
   useEffect(() => {
     let disposed = false;
     setThread({ messages: [] });
+    setProject(undefined);
     if (chatId)
       void window.kairo
         .chatThread(chatId)
@@ -476,12 +473,12 @@ export function HomeScreen({
                           Stop
                         </Button>
                       )}
-                      {onOpenRecent && (
+                      {onOpenChat && (
                         <Button
                           size="sm"
                           variant="ghost"
                           className="h-6 px-2 text-xs"
-                          onClick={() => onOpenRecent(task.childChatId)}
+                          onClick={() => onOpenChat(task.childChatId)}
                         >
                           Open
                         </Button>
@@ -610,22 +607,6 @@ export function HomeScreen({
           </h1>
         </div>
         {composer}
-        {recents.length > 0 && (
-          <div className="flex flex-col gap-0.5">
-            <span className="px-3 pb-1 text-xs text-muted-foreground">Recent</span>
-            {recents.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-accent"
-                onClick={() => onOpenRecent?.(item.id)}
-              >
-                <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">{item.detail}</span>
-              </button>
-            ))}
-          </div>
-        )}
         {onNewChat && !location && (
           <Button disabled={pending} onClick={onNewChat} className="self-start">
             New chat on this computer
