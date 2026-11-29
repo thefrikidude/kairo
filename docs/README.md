@@ -1,5 +1,7 @@
 # Kairo docs
 
+To use the app, read [Using Kairo](./guide.md).
+
 Internal notes hold architectural decisions, constraints and traps that the source alone does not
 explain. Follow the [documentation rules](../AGENTS.md#documentation) before adding one.
 
