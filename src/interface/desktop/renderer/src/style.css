@@ -275,68 +275,17 @@ button svg {
 .new-chat:hover,
 .open-project-button:hover,
 .settings-link:hover,
-.session:hover,
-.icon-button:hover {
+.session:hover {
   background: var(--hover);
 }
-.sidebar :is(.new-chat, .open-project-button, .settings-link, .session, .icon-button):hover {
+.sidebar :is(.new-chat, .open-project-button, .settings-link, .session):hover {
   background: var(--sidebar-row-hover);
 }
+
 .open-project-button {
   color: var(--muted);
 }
-.project-session-list {
-  flex: 0 0 auto;
-  width: 100%;
-  min-width: 0;
-  min-height: auto;
-  overflow: visible;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.project-session-group {
-  flex: none;
-  min-width: 0;
-  max-width: 100%;
-}
-.project-heading-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  border-radius: 8px;
-}
-.project-heading {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  flex: 1;
-  min-width: 0;
-  padding: 5px 10px;
-  color: var(--muted);
-  text-align: left;
-  border-radius: 8px;
-}
-.project-heading:hover {
-  color: var(--text);
-  background: var(--sidebar-row-hover);
-}
-.project-heading svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
-.project-heading span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.empty-session-list {
-  margin: 2px 10px 8px;
-  color: var(--muted);
-  font-size: 12px;
-}
+
 .session {
   display: flex;
   align-items: center;
@@ -348,41 +297,30 @@ button svg {
   min-width: 0;
   font-size: 12px;
 }
+.session.workspace-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 10px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+}
 .session-row {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: stretch;
   flex: none;
   min-width: 0;
-  border-radius: 8px;
+  border-radius: 10px;
 }
-/* Tasks an orchestrator started: a line down from the parent's name with a tick to each task. */
+/* Tasks an orchestrator started: subtle rail nesting child task cards under their parent. */
 .task-tree {
-  margin-left: 22px;
-}
-.task-tree > .session-row::before,
-.task-tree > .session-row::after {
-  content: "";
-  position: absolute;
-  left: 30px;
-  background: color-mix(in srgb, var(--muted) 45%, transparent);
-  pointer-events: none;
-}
-.task-tree > .session-row::before {
-  top: 0;
-  bottom: 0;
-  width: 1px;
-}
-.task-tree > .session-row:first-child::before {
-  top: -4px;
-}
-.task-tree > .session-row:last-child::before {
-  bottom: 50%;
-}
-.task-tree > .session-row::after {
-  top: 50%;
-  width: 14px;
-  height: 1px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
 }
 .session-row:hover {
   background: var(--sidebar-row-hover);
@@ -390,16 +328,16 @@ button svg {
 .session-row.selected {
   background: var(--sidebar-row-selected);
 }
+:root[data-theme="light"] .session-row.selected {
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    0 1px 2px rgb(0 0 0 / 4%);
+}
 .session-row .session {
   background: transparent;
 }
 .session.selected {
   background: var(--sidebar-row-selected);
-}
-.session span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 @keyframes session-spin {
   to {
@@ -426,15 +364,7 @@ button svg {
   min-height: 64px;
   padding: 10px 20px;
 }
-.icon-button {
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--muted);
-  flex: none;
-}
+
 .count {
   color: var(--muted);
   font-size: 11px;
@@ -660,34 +590,7 @@ button svg {
   gap: 8px;
   padding-right: 14px;
 }
-.session-status {
-  width: 6px;
-  height: 6px;
-  min-width: 6px;
-  border-radius: 50%;
-  background: var(--muted);
-  opacity: 0.45;
-  flex: none;
-}
-.session-status.status-running {
-  background: var(--positive);
-  opacity: 1;
-  animation: pulse-status 1.5s ease-in-out infinite;
-}
-.session-status.status-waiting,
-.session-status.status-review,
-.session-status.status-interrupted {
-  background: var(--warning);
-  opacity: 1;
-}
-.session-status.status-complete {
-  background: var(--positive);
-  opacity: 1;
-}
-.session-status.status-error {
-  background: var(--negative);
-  opacity: 1;
-}
+
 @keyframes pulse-status {
   50% {
     opacity: 0.35;
@@ -801,22 +704,7 @@ button svg {
     display: none;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .session-status.status-running {
-    animation: none;
-  }
-}
-.session-labels {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.session-workspace-label {
-  color: var(--muted);
-  font-size: 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+
 .review-panel {
   display: flex;
   flex-direction: column;
@@ -1198,14 +1086,7 @@ body.pane-resizing {
 }
 
 /* Terminal activity: pulsing = working, amber = waiting for you, ring = open and idle. */
-.session-status.status-none {
-  opacity: 0;
-}
-.session-status.status-open {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--positive);
-  opacity: 1;
-}
+
 .tab-status {
   display: inline-block;
   width: 6px;
@@ -1344,26 +1225,7 @@ body.pane-resizing {
 .review-hidden small {
   color: var(--muted);
 }
-.project-heading-row {
-  position: relative;
-}
-/* Revealed on hover, laid over the row so they never squeeze the project name. */
-.project-add {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
-  opacity: 0;
-  background: var(--sidebar);
-}
-.project-heading-row:hover .project-add,
-.project-add:focus-visible {
-  opacity: 1;
-}
-.project-add svg {
-  width: 14px;
-  height: 14px;
-}
+
 .settings-content .empty-small {
   text-align: left;
   max-width: 640px;
@@ -1441,19 +1303,6 @@ body.pane-resizing {
   -webkit-app-region: no-drag;
 }
 
-/* The agent (or terminal's workspace) named at the right edge of a sidebar row. */
-.session-agent {
-  flex: none;
-  max-width: 45%;
-  margin-left: auto;
-  padding-left: 8px;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .terminal-host {
   height: 100%;
 }
@@ -1483,28 +1332,34 @@ body.pane-resizing {
   box-shadow: var(--popover-shadow);
 }
 
-/* A wide, invisible grab area with a thin line that lights up once the pointer has rested on it. */
+/* A wide grab area centered on a thin matte sidebar divider that firms up on hover and drag. */
 .sidebar-resize-handle::before,
 .context-resize-handle::before {
   content: "";
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 2px;
-  background: transparent;
-  transition: background-color 120ms ease;
+  transition:
+    background-color 120ms ease,
+    width 120ms ease,
+    left 120ms ease;
 }
 .sidebar-resize-handle::before {
-  left: 2px;
+  left: 3px;
+  width: 1px;
+  background: var(--line);
 }
 .context-resize-handle::before {
   left: 0;
+  width: 2px;
+  background: transparent;
 }
-.sidebar-resize-handle:hover::before,
-.context-resize-handle:hover::before {
-  /* The sidebar rail shows the border colour on hover. */
+.sidebar-resize-handle:hover::before {
   background: var(--input);
-  transition-delay: 350ms;
+}
+.context-resize-handle:hover::before {
+  background: var(--input);
+  transition-delay: 250ms;
 }
 .sidebar-resize-handle:focus-visible,
 .context-resize-handle:focus-visible {
@@ -1512,60 +1367,27 @@ body.pane-resizing {
 }
 .sidebar-resize-handle:focus-visible::before,
 .context-resize-handle:focus-visible::before,
-.sidebar-resize-handle.active::before {
+.sidebar-resize-handle.active::before,
+.context-resize-handle.active::before,
+.app-shell.sidebar-resizing .sidebar-resize-handle::before {
+  width: 2px;
   background: var(--focus);
   transition-delay: 0s;
 }
+.sidebar-resize-handle:focus-visible::before,
+.sidebar-resize-handle.active::before,
+.app-shell.sidebar-resizing .sidebar-resize-handle::before {
+  left: 2px;
+}
 
-/* Sidebar: New and Search at the top, then collapsible Pinned, Projects and chat sections. */
+/* Sidebar: compact Search + filter/folder/new-chat toolbar, then collapsible sections. */
 .sidebar-header {
   margin-bottom: 0;
 }
 .sidebar-nav {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
   padding: 2px 0 4px;
-}
-.sidebar-nav-row svg {
-  width: 17px;
-  height: 17px;
-  color: var(--muted);
-}
-.sidebar-section {
-  margin-top: 8px;
-}
-.section-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  padding: 6px 10px;
-  border-radius: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: left;
-}
-.section-toggle:hover {
-  color: var(--text);
-}
-.section-toggle svg {
-  width: 13px;
-  height: 13px;
-}
-
-.section-header {
-  display: flex;
-  align-items: center;
-}
-.section-header .section-action {
-  opacity: 0;
-}
-.section-header:hover .section-action,
-.section-header .section-action:focus-visible {
-  opacity: 1;
-}
-.section-header .section-toggle {
-  flex: 1;
-  width: auto;
 }

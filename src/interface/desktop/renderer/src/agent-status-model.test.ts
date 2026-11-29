@@ -10,6 +10,7 @@ import {
   summarise,
   terminalStatuses,
   throttledRefresh,
+  workingFor,
 } from "./agent-status-model.js";
 
 const item = (id: string, state: AgentStatus["state"], since: number): AgentStatus => ({
@@ -158,4 +159,12 @@ test("a refresher that was stopped and used again still runs, as after a develop
   await pause(80);
   assert.equal(runs, 3, "and later asks still get through");
   look.stop();
+});
+
+test("working time counts seconds, then minutes, then hours", () => {
+  const now = 10_000_000;
+  assert.equal(workingFor(now - 12_400, now), "Working 12s");
+  assert.equal(workingFor(now - 4 * 60_000 - 30_000, now), "Working 4m");
+  assert.equal(workingFor(now - 2 * 3_600_000, now), "Working 2h");
+  assert.equal(workingFor(now + 5_000, now), "Working 0s");
 });

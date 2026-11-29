@@ -104,7 +104,10 @@ export function UsageChip({
         <Button
           variant="ghost"
           size="sm"
-          className={cn("size-8 rounded-full p-0 text-sm", text[level])}
+          className={cn(
+            top ? "size-7 rounded-full p-0" : "h-7 rounded-lg px-2 text-[13px] font-normal",
+            text[level],
+          )}
           aria-label={`${agentName} usage`}
           title={
             top ? `${agentName} usage: ${formatPercent(top.usedPercent)}` : `${agentName} usage`

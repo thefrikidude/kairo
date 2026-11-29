@@ -1,7 +1,7 @@
 import { UsageChip } from "./usage-chip.js";
 import { ModelPicker } from "./model-picker.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Folder, FolderOpen } from "lucide-react";
+import { ChevronDown, Folder, FolderOpen, Map as MapIcon, Shield, ShieldCheck } from "lucide-react";
 import { Button } from "./components/ui/button.js";
 import {
   DropdownMenu,
@@ -321,90 +321,90 @@ export function HomeScreen({
           : undefined
       }
       leading={
-        location && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 gap-1.5 px-2 text-sm font-normal text-muted-foreground"
-                title="Choose folder"
-                aria-label="Location"
-              >
-                <Folder />
-                <span className="max-w-48 truncate">
-                  {project
-                    ? folderName(project)
-                    : location === "This computer"
-                      ? "Choose folder"
-                      : location}
-                </span>
-                <ChevronDown />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="min-w-56">
-              {known.map((path) => (
-                <DropdownMenuItem key={path} onSelect={() => setProject(path)}>
-                  <Folder className="mr-2 size-4 text-muted-foreground" />
-                  <span className="truncate">{folderName(path)}</span>
+        <>
+          {location && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1.5 rounded-lg px-2 text-[13px] font-normal text-muted-foreground hover:text-foreground"
+                  title="Choose folder"
+                  aria-label="Location"
+                >
+                  <Folder className="size-3.5" />
+                  <span className="max-w-44 truncate">
+                    {project
+                      ? folderName(project)
+                      : location === "This computer"
+                        ? "Choose folder"
+                        : location}
+                  </span>
+                  <ChevronDown className="size-3.5 opacity-70" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="min-w-56">
+                {known.map((path) => (
+                  <DropdownMenuItem key={path} onSelect={() => setProject(path)}>
+                    <Folder className="mr-2 size-4 text-muted-foreground" />
+                    <span className="truncate">{folderName(path)}</span>
+                  </DropdownMenuItem>
+                ))}
+                {known.length > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuItem onSelect={chooseFolder}>
+                  <FolderOpen className="mr-2 size-4 text-muted-foreground" />
+                  Choose folder…
                 </DropdownMenuItem>
-              ))}
-              {known.length > 0 && <DropdownMenuSeparator />}
-              <DropdownMenuItem onSelect={chooseFolder}>
-                <FolderOpen className="mr-2 size-4 text-muted-foreground" />
-                Choose folder…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {chatId &&
+            modes.map((option) => {
+              const ModeIcon =
+                option.current === "plan"
+                  ? MapIcon
+                  : option.current === "auto" || option.current === "acceptEdits"
+                    ? ShieldCheck
+                    : Shield;
+              return (
+                <Select
+                  key={option.id}
+                  value={option.current}
+                  disabled={!!thread.live?.busy}
+                  onValueChange={(value) => changeSetting(option.id, value)}
+                >
+                  <SelectTrigger
+                    aria-label={option.name}
+                    className="h-7 max-w-44 gap-1.5 border-0 px-2 text-[13px] font-normal text-muted-foreground hover:text-foreground [&>svg:last-child]:size-3.5 [&>svg:last-child]:opacity-70"
+                  >
+                    <ModeIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {option.values.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              );
+            })}
+        </>
       }
       trailing={
         <>
-          {chatId &&
-            modes.map((option) => (
-              <Select
-                key={option.id}
-                value={option.current}
-                disabled={!!thread.live?.busy}
-                onValueChange={(value) => changeSetting(option.id, value)}
-              >
-                <SelectTrigger aria-label={option.name} className="h-8 max-w-48 border-0 text-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {option.values.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ))}
-          {chatId && (
-            <ModelPicker
-              model={model}
-              effort={effort}
-              disabled={!!thread.live?.busy}
-              onChange={changeSetting}
-            />
-          )}
           <UsageChip agentId={agent?.id} agentName={agent?.name ?? ""} />
-          <Select
-            value={agent?.id ?? ""}
-            disabled={pending || !agents.length}
-            onValueChange={choose}
-          >
-            <SelectTrigger aria-label="Agent" className="h-8 max-w-48 border-0 text-sm">
-              <SelectValue placeholder="No agents installed" />
-            </SelectTrigger>
-            <SelectContent>
-              {agents.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  {item.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ModelPicker
+            agents={agents}
+            agentId={agent?.id}
+            onAgent={choose}
+            agentDisabled={pending || !agents.length}
+            model={chatId ? model : undefined}
+            effort={chatId ? effort : undefined}
+            disabled={!!thread.live?.busy}
+            onChange={changeSetting}
+          />
         </>
       }
     />

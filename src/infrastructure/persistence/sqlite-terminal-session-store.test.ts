@@ -385,17 +385,24 @@ test("chat summaries give each conversation's last message", async () => {
       a.id,
       [
         { kind: "user", text: "first" },
-        { kind: "agent", text: "last of a" },
+        { kind: "agent", text: "from claude", agentId: "claude" },
       ],
       "claude",
     );
+    store.appendChat(a.id, [{ kind: "agent", text: "last of a", agentId: "codex" }], "codex");
     store.appendChat(b.id, [{ kind: "user", text: "only of b" }], "codex");
     const summaries = store.chatSummaries().sort((x, y) => x.lastText!.localeCompare(y.lastText!));
     assert.deepEqual(
-      summaries.map((entry) => [entry.workspaceId, entry.agentId, entry.lastKind, entry.lastText]),
+      summaries.map((entry) => [
+        entry.workspaceId,
+        entry.agentId,
+        entry.agentIds,
+        entry.lastKind,
+        entry.lastText,
+      ]),
       [
-        [a.id, "claude", "agent", "last of a"],
-        [b.id, "codex", "user", "only of b"],
+        [a.id, "codex", ["claude", "codex"], "agent", "last of a"],
+        [b.id, "codex", ["codex"], "user", "only of b"],
       ],
     );
   } finally {
@@ -492,6 +499,49 @@ test("a database from before hosts existed opens with every workspace on the loc
     // Opening again must not repeat the migration or change the host.
     store = await SqliteTerminalSessionStore.open(path);
     assert.equal(store.workspace(workspace.id)?.hostId, "local");
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("chat agent order survives a version 11 database and later appends", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-chat-agents-"));
+  const path = join(root, "state.sqlite");
+  let store = await SqliteTerminalSessionStore.open(path);
+  const chat = (directory: string) =>
+    store.registerWorkspace({
+      repositoryPath: root,
+      directory: join(root, directory),
+      kind: "folder",
+      managed: false,
+      chat: true,
+    });
+  const a = chat("a");
+  const b = chat("b");
+  store.appendChat(a.id, [{ kind: "agent", text: "one", agentId: "claude" }], "claude");
+  store.appendChat(a.id, [{ kind: "agent", text: "two", agentId: "codex" }], "codex");
+  store.appendChat(a.id, [{ kind: "agent", text: "three", agentId: "claude" }], "claude");
+  store.appendChat(b.id, [{ kind: "agent", text: "only", agentId: "opencode" }], "opencode");
+  store.close();
+  // Put the database back to how version 11 left it, before the agent list was kept on append.
+  const legacy = new Database(path);
+  legacy.exec("DROP TABLE chat_event_agents;");
+  legacy.pragma("user_version = 11");
+  legacy.close();
+  store = await SqliteTerminalSessionStore.open(path);
+  const agents = () =>
+    Object.fromEntries(store.chatSummaries().map((entry) => [entry.workspaceId, entry.agentIds]));
+  try {
+    assert.deepEqual(agents(), { [a.id]: ["codex", "claude"], [b.id]: ["opencode"] });
+    // The selected agent goes last even when another agent wrote more recently.
+    store.appendChat(a.id, [{ kind: "agent", text: "four", agentId: "codex" }], "claude");
+    assert.deepEqual(agents()[a.id], ["codex", "claude"]);
+    store.appendChat(a.id, [{ kind: "user", text: "five" }], "codex");
+    assert.deepEqual(agents()[a.id], ["claude", "codex"]);
+    store.deleteChat(b.id);
+    store.appendChat(b.id, [{ kind: "agent", text: "again", agentId: "claude" }], "claude");
+    assert.deepEqual(agents()[b.id], ["claude"]);
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });
