@@ -1,5 +1,13 @@
 import React from "react";
-import { Ellipsis, FolderOpen, GitCompareArrows, Layers, Plus, SquareTerminal } from "lucide-react";
+import {
+  Ellipsis,
+  FolderOpen,
+  GitCompareArrows,
+  Layers,
+  PanelRight,
+  Plus,
+  SquareTerminal,
+} from "lucide-react";
 import { Button } from "./components/ui/button.js";
 import {
   DropdownMenu,
@@ -25,6 +33,9 @@ export function TopbarActions({
   onBackground,
   backgroundOpen,
   backgroundRunning,
+  canOpenDetails,
+  detailsOpen,
+  onDetails,
 }: {
   canOpenTab: boolean;
   canOpenTerminal: boolean;
@@ -43,6 +54,9 @@ export function TopbarActions({
   backgroundOpen: boolean;
   /** The agent has a command running in the background right now. */
   backgroundRunning: boolean;
+  canOpenDetails: boolean;
+  detailsOpen: boolean;
+  onDetails(): void;
 }): React.JSX.Element {
   const icon = "size-8 rounded-md text-muted-foreground hover:text-foreground";
   return (
@@ -134,6 +148,18 @@ export function TopbarActions({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <Button
+        variant="ghost"
+        size="icon"
+        className={cn(icon, detailsOpen && "bg-accent text-foreground")}
+        aria-label="Chat details"
+        title="Chat details"
+        aria-expanded={detailsOpen}
+        disabled={!canOpenDetails}
+        onClick={onDetails}
+      >
+        <PanelRight />
+      </Button>
     </div>
   );
 }

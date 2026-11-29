@@ -79,14 +79,33 @@ export class WorkspaceLifecycle {
       !Array.isArray(value.copyPaths) ||
       value.copyPaths.length > 100 ||
       (value.baseRef !== undefined &&
-        (typeof value.baseRef !== "string" || value.baseRef.trim().startsWith("-")))
+        (typeof value.baseRef !== "string" || value.baseRef.trim().startsWith("-"))) ||
+      (value.scripts !== undefined && (!Array.isArray(value.scripts) || value.scripts.length > 50))
     )
       throw new Error("Invalid project preferences.");
-    const preferences = {
+    const existing = this.store.preferences(repositoryPath);
+    const rawScripts = value.scripts === undefined ? existing.scripts : value.scripts;
+    const scripts = rawScripts?.map((entry) => {
+      if (
+        !entry ||
+        typeof entry.id !== "string" ||
+        !entry.id.trim() ||
+        typeof entry.name !== "string" ||
+        !entry.name.trim() ||
+        entry.name.trim().length > 80 ||
+        typeof entry.command !== "string" ||
+        !entry.command.trim() ||
+        entry.command.trim().length > 4_000
+      )
+        throw new Error("Each project script needs a name and command.");
+      return { id: entry.id.trim(), name: entry.name.trim(), command: entry.command.trim() };
+    });
+    const preferences: ProjectPreferences = {
       repositoryPath,
       baseRef: value.baseRef?.trim() || undefined,
       setupScript: value.setupScript,
       copyPaths: [...new Set(value.copyPaths.map(literalPath))],
+      ...(scripts?.length ? { scripts } : {}),
     };
     this.store.savePreferences(preferences);
     return preferences;

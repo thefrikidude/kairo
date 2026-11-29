@@ -1,5 +1,5 @@
 import { endsUnanswered, INTERRUPTED_NOTICE } from "../../../infrastructure/acp/interrupted.js";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import {
   NativeSessionReader,
   freshNativeCandidates,
@@ -9,13 +9,18 @@ import { WorkspaceLifecycle } from "./workspace-lifecycle.js";
 import { UsageService } from "../../../infrastructure/usage/usage-service.js";
 import { readCodexUsage } from "../../../infrastructure/usage/codex-usage.js";
 import { readClaudeUsage } from "../../../infrastructure/usage/claude-usage.js";
-import type { WorkspaceCreation } from "../../../domain/task-workspace.js";
+import type {
+  ChatLineageItem,
+  WorkspaceCreation,
+  WorkspaceDetails,
+} from "../../../domain/task-workspace.js";
 import { realpathSync } from "node:fs";
 import { mkdir, open, realpath, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { stateDir } from "../../../infrastructure/filesystem/platform-paths.js";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { GitWorkspaces } from "../../../infrastructure/repository/git-workspaces.js";
+import { GitActions, gitSummary } from "../../../infrastructure/repository/git-actions.js";
 import { SqliteTerminalSessionStore } from "../../../infrastructure/persistence/sqlite-terminal-session-store.js";
 import { TerminalAgentDiscovery } from "../../../infrastructure/agents/terminal-agent-discovery.js";
 import { WorkspaceTerminals } from "../../../infrastructure/terminal/workspace-terminals.js";
@@ -98,6 +103,7 @@ export async function createTerminalDesktopRuntime(
   let capturePromise: Promise<void> | undefined;
   let nativeTimer: ReturnType<typeof setTimeout> | undefined;
   const git = options.worktrees ?? new GitWorkspaces();
+  const gitActions = new GitActions();
   let closed = false;
   let closePromise: Promise<void> | undefined;
   let catalog: TerminalAgentInfo[] = [];
@@ -1130,8 +1136,164 @@ export async function createTerminalDesktopRuntime(
         const scope: ReviewScope = third === "task" ? "task" : "working";
         return changedFileReview(target.directory, second, scope, target.baseCommit);
       }
+      case "workspace:details": {
+        const target = associatedWorkspace(first);
+        const summary = await gitSummary(target.directory, target.baseCommit);
+        const hostName = hostname().replace(/\.local$/, "") || "local";
+        const lineage: ChatLineageItem[] = [];
+        for (const task of store.tasksOf(target.id)) {
+          const child = store.workspace(task.childChatId);
+          const live = chats.status(task.childChatId);
+          const status: ChatLineageItem["status"] =
+            live?.state === "working" || live?.state === "stalled"
+              ? "running"
+              : live?.state === "needs_you"
+                ? "waiting"
+                : live?.state === "failed"
+                  ? "failed"
+                  : task.status === "queued"
+                    ? "running"
+                    : task.status;
+          lineage.push({
+            id: `task:${task.id}`,
+            kind: "task",
+            title: child?.name || task.title,
+            ...(task.role ? { role: task.role } : {}),
+            agentId: store.chatThread(task.childChatId).agentId,
+            status,
+            chatId: task.childChatId,
+            createdAt: task.createdAt,
+            ...(task.finishedAt ? { finishedAt: task.finishedAt } : {}),
+          });
+        }
+        const liveTerminals = terminals.list(target.id);
+        for (const item of [...store.list(), ...store.list(true)].filter(
+          (session) => session.workspaceId === target.id,
+        )) {
+          const term = liveTerminals.find((t) => t.sessionId === item.id);
+          const status: ChatLineageItem["status"] =
+            term?.state === "running"
+              ? term.activity === "waiting"
+                ? "waiting"
+                : term.activity === "working"
+                  ? "running"
+                  : "idle"
+              : term?.state === "exited" && term.exitCode
+                ? "failed"
+                : sessionErrors[item.id]
+                  ? "failed"
+                  : item.archivedAt
+                    ? "completed"
+                    : "idle";
+          lineage.push({
+            id: `session:${item.id}`,
+            kind: "session",
+            title: item.title,
+            agentId: item.agentId,
+            status,
+            sessionId: item.id,
+            createdAt: item.createdAt,
+          });
+        }
+        const chatSummary = store.chatSummaries().find((entry) => entry.workspaceId === target.id);
+        const threadLive = chats.status(target.id);
+        for (const agentId of chatSummary?.agentIds ?? []) {
+          const isCurrent = agentId === chatSummary?.agentId;
+          const status: ChatLineageItem["status"] =
+            isCurrent && threadLive
+              ? threadLive.state === "working" || threadLive.state === "stalled"
+                ? "running"
+                : threadLive.state === "needs_you"
+                  ? "waiting"
+                  : threadLive.state === "failed"
+                    ? "failed"
+                    : "idle"
+              : "completed";
+          const agentName =
+            terminalAgentCatalog.find((agent) => agent.id === agentId)?.name ?? agentId;
+          lineage.push({
+            id: `agent:${agentId}`,
+            kind: "agent",
+            title: agentName,
+            agentId,
+            status,
+            createdAt: chatSummary?.lastAt ?? target.createdAt,
+          });
+        }
+        const details: WorkspaceDetails = {
+          hostId: target.hostId ?? "local",
+          hostName,
+          ...summary,
+          lineage,
+        };
+        return details;
+      }
+      case "workspace:switch-branch": {
+        const target = associatedWorkspace(first);
+        if (typeof second !== "string") throw new Error("Choose a branch.");
+        const targetRoot = await git.executionRoot(target.directory);
+        // Switching branches mutates the working tree for every chat sharing this folder, so
+        // refuse while any sibling chat in the same checkout is actively working.
+        const siblings = store
+          .workspaces()
+          .filter((item) => !item.removedAt && !item.archivedAt && item.id !== target.id);
+        for (const sibling of siblings) {
+          let siblingRoot: string;
+          try {
+            siblingRoot = await git.executionRoot(sibling.directory);
+          } catch {
+            continue;
+          }
+          if (siblingRoot !== targetRoot) continue;
+          const chatState = chats.status(sibling.id)?.state;
+          const busyChat =
+            chatState === "working" || chatState === "stalled" || chatState === "needs_you";
+          const busyTerminal = terminals
+            .list(sibling.id)
+            .some(
+              (term) =>
+                term.state === "running" &&
+                (term.activity === "working" || term.activity === "waiting"),
+            );
+          if (busyChat || busyTerminal || lifecycle.busy(sibling.id))
+            throw new Error("Cannot switch branches while another chat in this folder is working.");
+        }
+        await gitActions.switchBranch(target.directory, second, third === true);
+        // Refresh every live chat sharing this checkout so their branch badges stay in sync.
+        for (const item of store
+          .workspaces()
+          .filter((chat) => !chat.removedAt && !chat.archivedAt)) {
+          try {
+            if ((await git.executionRoot(item.directory)) === targetRoot)
+              await refreshWorkspace(item.id);
+          } catch {}
+        }
+        emit("sessions:changed", undefined);
+        return snapshot();
+      }
+      case "workspace:commit": {
+        const target = associatedWorkspace(first);
+        if (typeof second !== "string") throw new Error("Enter a commit message.");
+        const result = await gitActions.commit(target.directory, second);
+        await refreshWorkspace(target.id);
+        emit("sessions:changed", undefined);
+        return result;
+      }
+      case "workspace:push": {
+        const target = associatedWorkspace(first);
+        return gitActions.push(target.directory);
+      }
+      case "workspace:create-pr": {
+        const target = associatedWorkspace(first);
+        const input =
+          second && typeof second === "object"
+            ? (second as { title?: string; body?: string; draft?: boolean })
+            : undefined;
+        return gitActions.createPullRequest(target.directory, input);
+      }
       case "workspace:cursor-path": {
         const target = associatedWorkspace(first);
+        if (second === undefined || second === "") return realpath(target.directory);
         if (typeof second !== "string") throw new Error("Choose a file.");
         await (await WorkspaceFiles.create(target.directory)).snapshot(second);
         return realpath(resolve(target.directory, second));
