@@ -16,9 +16,11 @@ import { terminalAgentCatalog } from "../../../infrastructure/agents/terminal-ag
 import { terminalProcesses } from "../../../infrastructure/terminal/terminal-processes.js";
 import type { TerminalLaunch, NativeAgentSession } from "../../../domain/terminal-agent.js";
 import type {
+  ProjectPreferences,
   TerminalDesktopBootstrap,
   TerminalSession,
   TerminalSnapshot,
+  WorkspaceDetails,
   WorkspaceReview,
   WorkspaceSelection,
 } from "../shared/terminal-api.js";
@@ -602,6 +604,139 @@ test("chats share a folder, and it is removed only with the last chat that uses 
     assert.equal(await exists(first.directory), true);
     await request("workspace:delete", second.id);
     assert.equal(await exists(first.directory), false);
+  } finally {
+    await runtime.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("chat details, project scripts, folder cursor path, and branch switching guard", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "kairo-details-panel-")));
+  const repo = join(root, "repo");
+  const plain = join(root, "plain");
+  await mkdir(repo);
+  await mkdir(plain);
+  await run("git", ["init", "-b", "main"], { cwd: repo });
+  await run("git", ["config", "user.name", "Test"], { cwd: repo });
+  await run("git", ["config", "user.email", "test@example.com"], { cwd: repo });
+  await writeFile(join(repo, "hello.txt"), "one\n");
+  await run("git", ["add", "hello.txt"], { cwd: repo });
+  await run("git", ["commit", "-m", "initial"], { cwd: repo });
+  await writeFile(join(repo, "hello.txt"), "one\ntwo\n");
+
+  const store = await SqliteTerminalSessionStore.open(join(root, "state.sqlite"));
+  let siblingWorking = false;
+  const fakeChats = {
+    status: (id: string) =>
+      siblingWorking && id === secondId
+        ? { state: "working" as const, since: Date.now() }
+        : undefined,
+    busyCount: () => (siblingWorking ? 1 : 0),
+    closeChat: () => {},
+    close: async () => {},
+  };
+  let secondId = "";
+  const agents = {
+    async refresh() {
+      return terminalAgentCatalog.map((agent) => ({
+        ...agent,
+        installed: false,
+        resumable: false,
+      }));
+    },
+    async launch(): Promise<TerminalLaunch> {
+      throw new Error("No agent runs in this test.");
+    },
+  };
+  const runtime = await createTerminalDesktopRuntime(() => {}, {
+    store,
+    agents,
+    chats: fakeChats as never,
+    worktrees: new GitWorkspaces(join(root, "worktrees")),
+  });
+  let seq = 0;
+  const request = (method: string, ...args: unknown[]) =>
+    runtime.dispatch({ id: ++seq, method, args });
+  try {
+    await runtime.ready;
+    await request("workspace:create", {
+      project: repo,
+      name: "First",
+      selection: { kind: "folder" },
+    });
+    await request("workspace:create", {
+      project: repo,
+      name: "Second",
+      selection: { kind: "folder" },
+    });
+    await request("workspace:create", {
+      project: plain,
+      name: "Plain",
+      selection: { kind: "folder" },
+    });
+    const state = (await request("bootstrap")) as TerminalDesktopBootstrap;
+    const first = state.workspaces.find((chat) => chat.name === "First")!;
+    const second = state.workspaces.find((chat) => chat.name === "Second")!;
+    const plainChat = state.workspaces.find((chat) => chat.name === "Plain")!;
+    secondId = second.id;
+
+    // Folder-level Open in Cursor path resolves the chat directory when no file is given.
+    assert.equal(await request("workspace:cursor-path", first.id), repo);
+
+    // Non-Git folder hides Git metadata.
+    const plainDetails = (await request("workspace:details", plainChat.id)) as WorkspaceDetails;
+    assert.equal(plainDetails.git, false);
+    assert.equal(plainDetails.hostId, "local");
+
+    // Git folder reports branch, diff stats, and lineage.
+    store.createTask({
+      id: "task-1",
+      parentChatId: first.id,
+      childChatId: second.id,
+      role: "reviewer",
+      title: "Check diff",
+      status: "failed",
+      workDirectory: repo,
+      summary: "Lint error",
+    });
+    const repoDetails = (await request("workspace:details", first.id)) as WorkspaceDetails;
+    assert.equal(repoDetails.git, true);
+    assert.equal(repoDetails.branch, "main");
+    assert.equal(repoDetails.dirty, true);
+    assert.equal(repoDetails.insertions, 1);
+    assert.equal(
+      repoDetails.lineage.some((item) => item.kind === "task" && item.status === "failed"),
+      true,
+    );
+
+    // Project scripts persist through workspace:preferences.
+    const saved = (await request("workspace:preferences", repo, {
+      repositoryPath: repo,
+      setupScript: "",
+      copyPaths: [],
+      scripts: [{ id: "dev", name: "Dev server", command: "pnpm dev" }],
+    })) as ProjectPreferences;
+    assert.deepEqual(saved.scripts, [{ id: "dev", name: "Dev server", command: "pnpm dev" }]);
+    const loaded = (await request("workspace:preferences", repo)) as ProjectPreferences;
+    assert.deepEqual(loaded.scripts, [{ id: "dev", name: "Dev server", command: "pnpm dev" }]);
+
+    // Branch switching is refused while another chat in the same folder is working.
+    siblingWorking = true;
+    await assert.rejects(
+      () => request("workspace:switch-branch", first.id, "feat/next", true),
+      /another chat in this folder is working/,
+    );
+
+    // Once the sibling is idle, branch switching succeeds and updates both sibling chats.
+    siblingWorking = false;
+    const afterSwitch = (await request(
+      "workspace:switch-branch",
+      first.id,
+      "feat/next",
+      true,
+    )) as TerminalDesktopBootstrap;
+    assert.equal(afterSwitch.workspaces.find((c) => c.id === first.id)?.branch, "feat/next");
+    assert.equal(afterSwitch.workspaces.find((c) => c.id === second.id)?.branch, "feat/next");
   } finally {
     await runtime.close();
     await rm(root, { recursive: true, force: true });

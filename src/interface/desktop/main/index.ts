@@ -375,6 +375,11 @@ function registerIpc(): void {
   handle("workspace:search", "workspace:search");
   handle("workspace:review", "workspace:review");
   handle("workspace:diff", "workspace:diff");
+  handle("workspace:details", "workspace:details");
+  handle("workspace:switch-branch", "workspace:switch-branch");
+  handle("workspace:commit", "workspace:commit");
+  handle("workspace:push", "workspace:push");
+  handle("workspace:create-pr", "workspace:create-pr");
   ipcMain.handle("agents:homepage", async (event, agentId: unknown) => {
     assertTrusted(event);
     const url = new URL(await request<string>("agents:homepage", [agentId]));

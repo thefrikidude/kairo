@@ -3,6 +3,7 @@ import type {
   ChatEvent,
   ChatThread,
   DesktopBootstrap,
+  ProjectScript,
   TaskWorkspace,
   ReviewScope,
   WorkspaceReview,
@@ -56,6 +57,7 @@ const BackgroundPanel = lazy(() => import("./background-panel.js"));
 import type { ThemeChoice } from "./settings-screen.js";
 import { recentProjects } from "./sidebar-model.js";
 import { NewChatDialog } from "./new-chat-dialog.js";
+import { ChatDetailsPanel } from "./chat-details-panel.js";
 const name = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const storedNumber = (key: string, fallback: number, min: number, max: number) => {
@@ -86,6 +88,9 @@ export function DesktopApp(): React.JSX.Element {
   );
   const [resizing, setResizing] = useState<"sidebar" | "context">();
   const [contextOpen, setContextOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(
+    () => localStorage.getItem("kairo-details-open") === "1",
+  );
   const [contextTab, setContextTab] = useState<"files" | "changes" | "terminal" | "background">(
     "changes",
   );
@@ -246,6 +251,22 @@ export function DesktopApp(): React.JSX.Element {
     } finally {
       setCreatingShell(false);
     }
+  };
+  /** Runs a saved project script in a fresh terminal inside the active chat's folder. */
+  const runProjectScript = async (script: ProjectScript) => {
+    if (!workspace?.id) return;
+    const created = await window.kairo.createTerminal(workspace.id);
+    const terminal = await window.kairo.renameTerminal(created.id, script.name);
+    setState((all) =>
+      all
+        ? { ...all, terminals: [...all.terminals.filter((t) => t.id !== terminal.id), terminal] }
+        : all,
+    );
+    setPanelChoice((all) => ({ ...all, [terminal.workspaceId]: terminal.id }));
+    setContextTab("terminal");
+    setContextOpen(true);
+    setSettings(false);
+    await window.kairo.writeTerminal(terminal.id, `${script.command}\n`);
   };
   const apply = useCallback((value: DesktopBootstrap) => setState(value), []);
   // Earlier versions kept each chat's history in local storage; move it into Kairo's database once.
@@ -416,6 +437,9 @@ export function DesktopApp(): React.JSX.Element {
   useEffect(() => {
     localStorage.setItem("kairo-context-width", String(contextWidth));
   }, [contextWidth]);
+  useEffect(() => {
+    localStorage.setItem("kairo-details-open", detailsOpen ? "1" : "0");
+  }, [detailsOpen]);
   const migratedPins = useRef(false);
   useEffect(() => {
     if (!state || migratedPins.current) return;
@@ -1072,6 +1096,13 @@ export function DesktopApp(): React.JSX.Element {
         </SecondaryPane>
       );
     }
+    const detailsVisible =
+      detailsOpen &&
+      !contextOpen &&
+      !starting &&
+      !!workspace &&
+      !workspace.removedAt &&
+      !workspace.archivedAt;
     return (
       <section
         key={item.id}
@@ -1142,6 +1173,22 @@ export function DesktopApp(): React.JSX.Element {
             onBackground={showBackground}
             backgroundOpen={contextOpen && contextTab === "background"}
             backgroundRunning={backgroundRunning}
+            canOpenDetails={!!workspace && !workspace.removedAt && !workspace.archivedAt}
+            detailsOpen={
+              detailsOpen &&
+              !contextOpen &&
+              !!workspace &&
+              !workspace.removedAt &&
+              !workspace.archivedAt
+            }
+            onDetails={() => {
+              if (contextOpen) {
+                setContextOpen(false);
+                setDetailsOpen(true);
+              } else {
+                setDetailsOpen((open) => !open);
+              }
+            }}
             changeCount={overview?.changes.length ?? 0}
             terminalCount={panelShells.length}
             onAgent={() => beginSession()}
@@ -1153,8 +1200,8 @@ export function DesktopApp(): React.JSX.Element {
           />
           {closeButton(item)}
         </header>
-        <div className="pane-body relative flex min-h-0 flex-1 flex-col">
-          <div className="agent-workspace" ref={register(item.id)}>
+        <div className="pane-body relative flex min-h-0 flex-1">
+          <div className="agent-workspace min-w-0 flex-1" ref={register(item.id)}>
             {operation && !workspace?.archivedAt && (
               <div className="preparation-panel" role="status">
                 <h2>
@@ -1271,6 +1318,23 @@ export function DesktopApp(): React.JSX.Element {
                 </div>
               )}
           </div>
+          {detailsVisible && workspace && (
+            <ChatDetailsPanel
+              workspace={workspace}
+              pending={pending}
+              onBootstrap={apply}
+              onOpenReview={() => {
+                setContextTab("changes");
+                setContextOpen(true);
+              }}
+              onNewWorktree={(projectPath) => void openNewChat(projectPath, true)}
+              onRunScript={runProjectScript}
+              onOpenChat={(id) => void chooseWorkspace(id)}
+              onOpenSession={(sessionId) =>
+                void chooseWorkspace(workspace.id, `session:${sessionId}`)
+              }
+            />
+          )}
           {drop}
         </div>
       </section>

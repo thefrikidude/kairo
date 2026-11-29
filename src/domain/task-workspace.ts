@@ -68,11 +68,69 @@ export type GitWorktree = {
   prunable: boolean;
 };
 
+export type ProjectScript = {
+  id: string;
+  name: string;
+  command: string;
+};
+
 export type ProjectPreferences = {
   repositoryPath: string;
   baseRef?: string;
   setupScript: string;
   copyPaths: string[];
+  /** Saved project commands the user can run in a chat's folder. */
+  scripts?: ProjectScript[];
+};
+
+export type ChatLineageItem = {
+  id: string;
+  kind: "task" | "session" | "agent";
+  title: string;
+  role?: string;
+  agentId?: string;
+  status: "running" | "waiting" | "completed" | "failed" | "cancelled" | "interrupted" | "idle";
+  chatId?: string;
+  sessionId?: string;
+  createdAt: number;
+  finishedAt?: number;
+};
+
+export type WorkspaceDetails = {
+  hostId: string;
+  hostName: string;
+  git: boolean;
+  branch?: string;
+  detached?: boolean;
+  branches: string[];
+  defaultBranch?: string;
+  ahead: number;
+  behind: number;
+  hasUpstream: boolean;
+  hasRemote: boolean;
+  dirty: boolean;
+  filesChanged: number;
+  insertions: number;
+  deletions: number;
+  untrackedFiles: number;
+  lineage: ChatLineageItem[];
+};
+
+export type GitCommitResult = {
+  commit: string;
+  branch?: string;
+  summary: string;
+};
+
+export type GitPushResult = {
+  branch: string;
+  remote: string;
+  output: string;
+};
+
+export type GitPrResult = {
+  url: string;
+  branch: string;
 };
 export type WorkspaceCreation = {
   project: string;

@@ -5,8 +5,14 @@ import type {
   SessionStartMode,
 } from "../../../domain/terminal-agent.js";
 import type {
+  ChatLineageItem,
+  GitCommitResult,
+  GitPrResult,
+  GitPushResult,
   ProjectPreferences,
+  ProjectScript,
   WorkspaceCreation,
+  WorkspaceDetails,
   WorkspaceOperation,
   WorkspaceOperationSummary,
   ProjectRefs,
@@ -59,7 +65,18 @@ export type {
   FileSearch,
   WorkspaceEntry,
 };
-export type { ProjectPreferences, WorkspaceCreation, WorkspaceOperation, ProjectRefs };
+export type {
+  ChatLineageItem,
+  GitCommitResult,
+  GitPrResult,
+  GitPushResult,
+  ProjectPreferences,
+  ProjectScript,
+  WorkspaceCreation,
+  WorkspaceDetails,
+  WorkspaceOperation,
+  ProjectRefs,
+};
 export type TerminalDesktopBootstrap = {
   operations: WorkspaceOperationSummary[];
   agents: TerminalAgentInfo[];
@@ -183,7 +200,21 @@ export interface TerminalDesktopApi {
     path: string,
     scope?: ReviewScope,
   ): Promise<{ diff: string; unavailable?: string }>;
-  openInCursor(id: string, path: string): Promise<void>;
+  /** Opens a file or, when path is omitted, the chat's folder in Cursor (macOS only). */
+  openInCursor(id: string, path?: string): Promise<void>;
+  /** Live details about a chat's folder, Git state, diff stats, and agent lineage. */
+  workspaceDetails(id: string): Promise<WorkspaceDetails>;
+  /** Switches or creates a Git branch in a chat's folder, refusing if another chat there is working. */
+  switchBranch(id: string, branch: string, create?: boolean): Promise<TerminalDesktopBootstrap>;
+  /** Stages and commits changes in a chat's folder. */
+  commitChanges(id: string, message: string): Promise<GitCommitResult>;
+  /** Pushes the current branch to its remote (setting upstream when needed). */
+  pushBranch(id: string): Promise<GitPushResult>;
+  /** Pushes the current branch and creates a GitHub pull request via `gh`. */
+  createPullRequest(
+    id: string,
+    input?: { title?: string; body?: string; draft?: boolean },
+  ): Promise<GitPrResult>;
 }
 
 export type { AgentUsage, UsageWindow };

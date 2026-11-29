@@ -65,6 +65,11 @@ export const methods = new Set([
   "workspace:search",
   "workspace:review",
   "workspace:diff",
+  "workspace:details",
+  "workspace:switch-branch",
+  "workspace:commit",
+  "workspace:push",
+  "workspace:create-pr",
   "workspace:cursor-path",
   "shutdown",
 ]);
