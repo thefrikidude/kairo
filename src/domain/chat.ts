@@ -93,6 +93,8 @@ export type AgentStatus = {
   title: string;
   project?: string;
   agentId?: string;
+  /** Distinct agents that have run in this chat, by latest event, least recent first; the selected agent is last. */
+  agentIds?: string[];
   state: AgentState;
   /** The question, action, error or last message that explains the state. */
   detail?: string;

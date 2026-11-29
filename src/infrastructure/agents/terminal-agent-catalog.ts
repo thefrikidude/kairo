@@ -1,5 +1,4 @@
-// Catalog metadata adapted from Orca (MIT), copyright 2026 Lovecast Inc.
-// See THIRD_PARTY_NOTICES.md. Snapshot: 10 October 2026.
+// Catalog metadata is adapted from third-party work; its license is in THIRD_PARTY_NOTICES.md. Snapshot: 10 October 2026.
 import type { TerminalAgentDefinition, NativeAgentSession } from "../../domain/terminal-agent.js";
 
 export const terminalAgentCatalog: readonly TerminalAgentDefinition[] = [

@@ -25,24 +25,26 @@ import { usePaneSlots, type Rect } from "./pane-slots.js";
 import { SplitLayout } from "./split-layout.js";
 import { SecondaryPane } from "./secondary-pane.js";
 import { DropZones, type DropZone } from "./drop-zones.js";
-import { X } from "lucide-react";
+import { FolderGit2, GitBranch, Loader2, Pin, SquareDashed, X } from "lucide-react";
 import { ZoomIndicator } from "./zoom-indicator.js";
 import { WindowControls } from "./window-controls.js";
 import { detectAgent } from "./agent-detect.js";
 import { TerminalPanel } from "./terminal-panel.js";
 import { shellLabels } from "./terminal-label.js";
 import { TopbarActions } from "./topbar-actions.js";
+import { AgentIcon } from "./agent-icon.js";
 import { AgentStatusMenu, useAgentStatus } from "./agent-status.js";
+import { Ago, Elapsed } from "./time-label.js";
 
 const noWorkspaces: TaskWorkspace[] = [];
 const noTerminals: DesktopBootstrap["terminals"] = [];
 import { WorkspaceTitle } from "./workspace-title.js";
 import { TerminalTabs } from "./terminal-tabs.js";
 import { activityClass, activityLabel } from "./activity.js";
-import { Sidebar } from "./sidebar.js";
+import { monogramTone, projectMonogram, Sidebar } from "./sidebar.js";
 import { SettingsDialog } from "./settings-screen.js";
 import { AgentPicker, ConfirmDialog, NewSessionDialog, RenameDialog } from "./session-dialogs.js";
-import { HomeScreen, seedThread, type Recent } from "./home-screen.js";
+import { HomeScreen, seedThread } from "./home-screen.js";
 import { NewSession, type StartOptions } from "./new-session.js";
 import { WorkspaceDialog, ProjectSettings } from "./workspace-dialog.js";
 import { WorkspacePalette, type PaletteCommand } from "./workspace-palette.js";
@@ -52,6 +54,8 @@ const FileBrowser = lazy(() => import("./file-browser.js"));
 const ReviewPanel = lazy(() => import("./review-panel.js"));
 const BackgroundPanel = lazy(() => import("./background-panel.js"));
 import type { ThemeChoice } from "./settings-screen.js";
+import { recentProjects } from "./sidebar-model.js";
+import { NewChatDialog } from "./new-chat-dialog.js";
 const name = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const storedNumber = (key: string, fallback: number, min: number, max: number) => {
@@ -80,6 +84,7 @@ export function DesktopApp(): React.JSX.Element {
   const [contextWidth, setContextWidth] = useState(() =>
     storedNumber("kairo-context-width", 420, 180, 1000),
   );
+  const [resizing, setResizing] = useState<"sidebar" | "context">();
   const [contextOpen, setContextOpen] = useState(false);
   const [contextTab, setContextTab] = useState<"files" | "changes" | "terminal" | "background">(
     "changes",
@@ -88,8 +93,9 @@ export function DesktopApp(): React.JSX.Element {
   const [panelChoice, setPanelChoice] = useState<Record<string, string>>({});
   const [creatingShell, setCreatingShell] = useState(false);
   const [settings, setSettings] = useState(false);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [workspaceDialog, setWorkspaceDialog] = useState<string>();
+  /** Open while the user chooses where a new chat runs. */
+  const [newChatChoice, setNewChatChoice] = useState<{ current?: string; error?: string }>();
   const [projectSettings, setProjectSettings] = useState<string>();
   const [palette, setPalette] = useState<"jump" | "file">();
   const [operationId, setOperationId] = useState<string>();
@@ -283,8 +289,8 @@ export function DesktopApp(): React.JSX.Element {
     const map = new Map<string, TaskWorkspace[]>();
     for (const path of state?.projects ?? []) map.set(path, []);
     for (const item of state?.workspaces ?? []) {
-      if (item.removedAt || item.archivedAt || item.chat) continue;
-      map.set(item.repositoryPath, [...(map.get(item.repositoryPath) ?? []), item]);
+      if (item.removedAt || item.archivedAt || !item.projectPath) continue;
+      map.set(item.projectPath, [...(map.get(item.projectPath) ?? []), item]);
     }
     for (const op of state?.operations ?? [])
       if (!op.workspaceId && op.phase !== "ready") {
@@ -295,13 +301,12 @@ export function DesktopApp(): React.JSX.Element {
   const chats = useMemo(
     () =>
       (state?.workspaces ?? []).filter(
-        (item) => item.chat && !item.removedAt && !item.archivedAt && !item.pinned,
+        (item) => !item.projectPath && !item.removedAt && !item.archivedAt,
       ),
     [state?.workspaces],
   );
   const archivedChats = useMemo(
-    () =>
-      (state?.workspaces ?? []).filter((item) => item.chat && item.archivedAt && !item.removedAt),
+    () => (state?.workspaces ?? []).filter((item) => item.archivedAt && !item.removedAt),
     [state?.workspaces],
   );
   const [settingsTab, setSettingsTab] = useState("general");
@@ -383,15 +388,14 @@ export function DesktopApp(): React.JSX.Element {
       offSessions();
     };
   }, [apply]);
-  // Opening Kairo lands on a chat in "This computer": the newest one, or a fresh Kairo chat.
+  // Opening Kairo lands on a chat: the one open last time, else the newest, else a fresh one.
   const landed = useRef(false);
   useEffect(() => {
     if (!state || landed.current) return;
     landed.current = true;
-    const newest = state.workspaces.find(
-      (item) => item.chat && !item.removedAt && !item.archivedAt && !item.unavailable,
-    );
-    if (newest && state.activeWorkspaceId === newest.id) return;
+    const open = (item: TaskWorkspace) => !item.removedAt && !item.archivedAt && !item.unavailable;
+    if (state.workspaces.some((item) => item.id === state.activeWorkspaceId && open(item))) return;
+    const newest = state.workspaces.find((item) => open(item) && !item.parentChatId);
     void action(async () =>
       newest ? window.kairo.selectWorkspace(newest.id) : window.kairo.createChat(),
     );
@@ -497,7 +501,7 @@ export function DesktopApp(): React.JSX.Element {
   }, [accessId, contextOpen, scope, workspace?.removedAt, settings]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog[open], [role=dialog][data-state=open]")) return;
       const modifier = navigator.userAgent.includes("Mac") ? event.metaKey : event.ctrlKey;
       if (modifier && ["j", "p"].includes(event.key.toLowerCase())) {
         event.preventDefault();
@@ -513,10 +517,8 @@ export function DesktopApp(): React.JSX.Element {
         event.preventDefault();
         const key = event.key.toLowerCase();
         if (key === "b") setSidebarOpen((value) => !value);
-        else if (key === "n") {
-          if (workspace?.chat) newChat();
-          else setWorkspaceDialog(workspace?.repositoryPath ?? "");
-        } else {
+        else if (key === "n") setNewChatChoice({ current: workspace?.projectPath });
+        else {
           setContextTab(key === "e" ? "files" : "changes");
           setContextOpen(true);
         }
@@ -545,8 +547,8 @@ export function DesktopApp(): React.JSX.Element {
     setPending(true);
     setError("");
     try {
-      if (!workspace) throw new Error("Select a workspace first.");
-      apply(await window.kairo.newSession(agentId, workspace.directory));
+      if (!workspace) throw new Error("Select a chat first.");
+      apply(await window.kairo.newSession(agentId, workspace.id));
       localStorage.setItem("kairo-last-agent", agentId);
       setNewOpen(false);
     } catch (cause) {
@@ -567,10 +569,10 @@ export function DesktopApp(): React.JSX.Element {
         : setContextWidth(Math.max(180, Math.min(1000, value)));
     return (
       <div
-        className={`${kind === "sidebar" ? "sidebar-resize-handle" : "context-resize-handle"}`}
+        className={`${kind === "sidebar" ? "sidebar-resize-handle" : "context-resize-handle"} ${resizing === kind ? "active" : ""}`}
         role="separator"
         tabIndex={0}
-        aria-label={`Resize ${kind === "sidebar" ? "sidebar" : "workspace panel"}`}
+        aria-label={`Resize ${kind === "sidebar" ? "sidebar" : "side panel"}`}
         aria-orientation="vertical"
         aria-valuemin={kind === "sidebar" ? 176 : 180}
         aria-valuemax={kind === "sidebar" ? 420 : 1000}
@@ -586,9 +588,11 @@ export function DesktopApp(): React.JSX.Element {
           const node = event.currentTarget,
             start = event.clientX;
           node.setPointerCapture(event.pointerId);
+          setResizing(kind);
           const move = (next: PointerEvent) =>
             update(value + (next.clientX - start) * (kind === "sidebar" ? 1 : -1));
           const end = () => {
+            setResizing(undefined);
             node.removeEventListener("pointermove", move);
             node.removeEventListener("pointerup", end);
             node.removeEventListener("pointercancel", end);
@@ -621,6 +625,40 @@ export function DesktopApp(): React.JSX.Element {
   const openFromOutside = useRef(chooseWorkspace);
   openFromOutside.current = chooseWorkspace;
   useEffect(() => window.kairo.onOpenChat((id) => void openFromOutside.current(id)), []);
+  /** Creates the chat chosen in the New chat dialog and shows it. */
+  const openNewChat = async (path?: string, worktree = false) => {
+    setPending(true);
+    try {
+      let value: DesktopBootstrap;
+      if (!path) value = await window.kairo.createChat();
+      else {
+        const refs = worktree ? await window.kairo.projectRefs(path) : undefined;
+        if (refs && !refs.git)
+          throw new Error("This folder is not a Git project, so it cannot have a worktree.");
+        value = await window.kairo.createWorkspace({
+          project: path,
+          name: "New chat",
+          selection: refs
+            ? { kind: "worktree", branch: "", baseRef: refs.defaultRef }
+            : { kind: "folder" },
+        });
+      }
+      // A worktree is prepared in the background; its progress is shown until the chat is ready.
+      const operationStarted = value.operations.find(
+        (item) => !state?.operations.some((old) => old.id === item.id),
+      );
+      selectionVersion.current++;
+      setSettings(false);
+      setStarting(false);
+      setOperationId(operationStarted?.id);
+      apply(value);
+      setNewChatChoice(undefined);
+    } catch (cause) {
+      setNewChatChoice((choice) => choice && { ...choice, error: message(cause) });
+    } finally {
+      setPending(false);
+    }
+  };
   /** Creates the chat or workspace chosen on the start screen and opens it with the first message. */
   const startConversation = async (options: StartOptions) => {
     const agentName = state?.agents.find((agent) => agent.id === options.agentId)?.name;
@@ -731,34 +769,33 @@ export function DesktopApp(): React.JSX.Element {
     return open?.length ? "idle" : "none";
   };
   const projectActions = (path: string): ContextAction[] => [
-    { label: "New workspace", disabled: pending, run: () => setWorkspaceDialog(path) },
+    { label: "New chat", disabled: pending, run: () => setWorkspaceDialog(path) },
     {
       label: "Delete project",
       disabled: pending,
       run: () => {
         const count =
           state?.workspaces.filter(
-            (item) => item.repositoryPath === path && !item.removedAt && !item.archivedAt,
+            (item) => item.projectPath === path && !item.removedAt && !item.archivedAt,
           ).length ?? 0;
         setConfirm({
           title: "Delete project?",
           description: count
-            ? `Delete ${name(path)} and its ${count} ${count === 1 ? "workspace" : "workspaces"}. Terminals close and worktree folders are removed, and Git refuses while a worktree has uncommitted files or unmerged commits. Shared project folders stay on disk.`
+            ? `Delete ${name(path)} and its ${count} ${count === 1 ? "chat" : "chats"}. Terminals close and worktree folders are removed, and Git refuses while a worktree has uncommitted files or unmerged commits. The project folder stays on disk.`
             : `Remove ${name(path)} from Kairo. Its folder stays on disk.`,
           action: () => window.kairo.removeProject(path).then(apply),
         });
       },
     },
   ];
-  const isChat = (item: TaskWorkspace) => !!item.chat;
   const deleteWorkspace = (item: TaskWorkspace) =>
     setConfirm({
-      title: isChat(item) ? "Delete chat?" : "Delete workspace?",
-      description: isChat(item)
-        ? "Close its terminals and delete this chat with its scratch folder. This cannot be undone."
+      title: "Delete chat?",
+      description: !item.projectPath
+        ? "Close its terminals and delete this chat with its private folder. This cannot be undone."
         : item.managed
-          ? "Close its terminals and remove this worktree folder. Git keeps the branch and refuses removal while uncommitted files or unmerged commits remain."
-          : "Close its terminals and remove this workspace from Kairo. The folder stays on disk.",
+          ? "Close its terminals, delete this chat and remove its worktree folder. Git keeps the branch and refuses removal while uncommitted files or unmerged commits remain."
+          : "Close its terminals and delete this chat. The project folder stays on disk.",
       action: () => window.kairo.deleteWorkspace(item.id).then(apply),
     });
   /** Rename, pin, archive and delete are shared by the row menu and the command palette. */
@@ -780,9 +817,9 @@ export function DesktopApp(): React.JSX.Element {
         disabled: pending,
         run: () =>
           setConfirm({
-            title: "Archive workspace?",
+            title: "Archive chat?",
             description:
-              "Close this workspace’s terminals and hide it. Files, branches, and agent session identities are kept. Restore it from Settings.",
+              "Close this chat’s terminals and hide it. Files, branches, and agent session identities are kept. Restore it from Settings.",
             action: () => window.kairo.archiveWorkspace(item.id).then(apply),
           }),
       },
@@ -985,24 +1022,6 @@ export function DesktopApp(): React.JSX.Element {
             ]
           : []
   ).map((item) => ({ ...item, label: `${item.label} tab` }));
-  /** Sessions worth picking up again: the most recently used workspaces other than this one. */
-  const recentsFor = (excludeId?: string): Recent[] => {
-    const seen = new Set<string>(excludeId ? [excludeId] : []);
-    const list: Recent[] = [];
-    for (const session of [...(state?.sessions ?? [])].sort((a, b) => b.updatedAt - a.updatedAt)) {
-      const owner = state?.workspaces.find((w) => w.id === session.workspaceId);
-      if (!owner || owner.removedAt || owner.archivedAt || seen.has(owner.id)) continue;
-      seen.add(owner.id);
-      list.push({
-        id: owner.id,
-        title: owner.name ?? owner.branch ?? name(owner.directory),
-        detail:
-          state?.agents.find((agent) => agent.id === session.agentId)?.name ?? session.agentId,
-      });
-      if (list.length === 4) break;
-    }
-    return list;
-  };
   const renderLeaf = (item: Leaf) => {
     const drop = (
       <DropZones
@@ -1037,10 +1056,9 @@ export function DesktopApp(): React.JSX.Element {
                 <HomeScreen
                   pending={pending}
                   chatId={owner.id}
-                  location={isChat(owner) ? "This computer" : name(owner.repositoryPath)}
+                  location={owner.projectPath ? name(owner.projectPath) : "This computer"}
                   agents={installedAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
-                  recents={recentsFor(owner.id)}
-                  onOpenRecent={(id) => void chooseWorkspace(id)}
+                  onOpenChat={(id) => void chooseWorkspace(id)}
                   onShowBackground={showBackground}
                   onOpenProject={() => void action(() => window.kairo.openWorkspace())}
                   onNewChat={newChat}
@@ -1174,7 +1192,7 @@ export function DesktopApp(): React.JSX.Element {
                         void chooseWorkspace(operation.workspaceId!);
                       }}
                     >
-                      Open workspace
+                      Open chat
                     </Button>
                   )}
                 </div>
@@ -1184,10 +1202,9 @@ export function DesktopApp(): React.JSX.Element {
               <HomeScreen
                 pending={pending}
                 chatId={workspace.id}
-                location={isChat(workspace) ? "This computer" : name(workspace.repositoryPath)}
+                location={workspace.projectPath ? name(workspace.projectPath) : "This computer"}
                 agents={installedAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
-                recents={recentsFor(workspace.id)}
-                onOpenRecent={(id) => void chooseWorkspace(id)}
+                onOpenChat={(id) => void chooseWorkspace(id)}
                 onShowBackground={showBackground}
                 onOpenProject={() => void action(() => window.kairo.openWorkspace())}
                 onNewChat={newChat}
@@ -1213,21 +1230,21 @@ export function DesktopApp(): React.JSX.Element {
                   <KairoLogo className="welcome-logo" />
                   <h1>
                     {workspace?.archivedAt
-                      ? "Workspace archived"
+                      ? "Chat archived"
                       : current
                         ? "Agent terminal stopped"
                         : workspace
                           ? "Start an agent session"
-                          : "Choose a workspace"}
+                          : "Choose a chat"}
                   </h1>
                   <p>
                     {workspace?.archivedAt
-                      ? "Restore this workspace to open its agent and terminal tabs. Your files and session history are kept."
+                      ? "Restore this chat to open its agent and terminal tabs. Your files and session history are kept."
                       : current
-                        ? "Your workspace and session association are saved."
+                        ? "This chat and its agent session are saved."
                         : workspace
                           ? "Choose an installed agent and work in its terminal inside Kairo."
-                          : "Pick one in the sidebar, or press + beside a project to create one."}
+                          : "Pick one in the sidebar, or start a new chat."}
                   </p>
                   {workspace && (
                     <Button
@@ -1245,7 +1262,7 @@ export function DesktopApp(): React.JSX.Element {
                       }
                     >
                       {workspace?.archivedAt
-                        ? "Restore workspace"
+                        ? "Restore chat"
                         : current
                           ? "Open agent terminal"
                           : "New agent session"}
@@ -1259,40 +1276,83 @@ export function DesktopApp(): React.JSX.Element {
       </section>
     );
   };
+  const chatStatusById = useMemo(
+    () =>
+      new Map(
+        agentStatus.filter((entry) => entry.source === "chat").map((entry) => [entry.id, entry]),
+      ),
+    [agentStatus],
+  );
+  const terminalStatusById = useMemo(
+    () =>
+      new Map(
+        agentStatus
+          .filter((entry) => entry.source === "terminal")
+          .map((entry) => [entry.id, entry]),
+      ),
+    [agentStatus],
+  );
+
+  const workspaceActivityAt = useCallback(
+    (item: TaskWorkspace) => {
+      const chatSince = chatStatusById.get(item.id)?.since ?? 0;
+      const termSince = terminalStatusById.get(item.id)?.since ?? 0;
+      const sessionAt = (state?.sessions ?? [])
+        .filter((session) => session.workspaceId === item.id)
+        .reduce((best, session) => Math.max(best, session.updatedAt), 0);
+      return Math.max(chatSince, termSince, sessionAt, item.createdAt);
+    },
+    [chatStatusById, terminalStatusById, state?.sessions],
+  );
+
   const renderWorkspace = (item: TaskWorkspace) => {
     const op = state?.operations.find((op) => op.workspaceId === item.id);
     const label = item.name ?? item.branch ?? name(item.directory);
-    const activity = workspaceActivity(item.id);
-    const used = (state?.sessions ?? [])
+    const termActivity = workspaceActivity(item.id);
+    const chatState = chatStatusById.get(item.id);
+    const termState = terminalStatusById.get(item.id);
+    const sessions = (state?.sessions ?? [])
       .filter((session) => session.workspaceId === item.id)
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .map((session) => session.agentId);
-    // What is running now wins: an agent started by hand in any terminal counts, and an agent that
-    // was quit no longer does. Before anything runs, fall back to the agents the sessions used.
-    const running = [
-      ...new Set(
-        (state?.terminals ?? [])
-          .filter((t) => t.workspaceId === item.id && t.state === "running")
-          .map((t) => detectAgent(t.foreground, state?.agents ?? [], used)?.name)
-          .filter((agentName): agentName is string => !!agentName),
-      ),
-    ];
-    const agents = running.length
-      ? running
-      : [...new Set(used.map((id) => state?.agents.find((agent) => agent.id === id)?.name ?? id))];
+      .sort((a, b) => a.updatedAt - b.updatedAt);
+    const usedSessionIds = sessions.map((session) => session.agentId);
+    const runningIds = (state?.terminals ?? [])
+      .filter((t) => t.workspaceId === item.id && t.state === "running")
+      .map((t) => detectAgent(t.foreground, state?.agents ?? [], [...usedSessionIds].reverse())?.id)
+      .filter((id): id is string => !!id);
+    // Distinct agents in chronological order so the most recently active sits rightmost.
+    const orderedAgents: string[] = [];
+    const pushAgent = (id: string) => {
+      const existing = orderedAgents.indexOf(id);
+      if (existing >= 0) orderedAgents.splice(existing, 1);
+      orderedAgents.push(id);
+    };
+    for (const id of usedSessionIds) pushAgent(id);
+    for (const id of chatState?.agentIds ?? (chatState?.agentId ? [chatState.agentId] : []))
+      pushAgent(id);
+    for (const id of runningIds) pushAgent(id);
+
     // Opening a workspace from the sidebar shows its agent, not whichever shell was last open.
-    const lastSession = (state?.sessions ?? [])
-      .filter((session) => session.workspaceId === item.id)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const lastSession = sessions.at(-1);
     const agentTab = lastSession ? `session:${lastSession.id}` : undefined;
-    const agentLabel = agents.length > 1 ? `${agents[0]} +${agents.length - 1}` : agents[0];
-    const note = item.unavailable
-      ? "Unavailable"
-      : op && op.phase !== "ready"
-        ? op.phase
-        : activity === "waiting"
-          ? "Waiting for you"
-          : undefined;
+
+    const working = chatState?.state === "working" || termActivity === "working";
+    const needsYou = !working && (chatState?.state === "needs_you" || termActivity === "waiting");
+    const failed =
+      !working &&
+      !needsYou &&
+      (item.unavailable || chatState?.state === "failed" || termActivity === "error");
+    const workingSince =
+      chatState?.state === "working"
+        ? chatState.since
+        : termState?.state === "working"
+          ? termState.since
+          : 0;
+
+    const lastAt = workspaceActivityAt(item);
+    const projectLabel = item.projectPath ? name(item.projectPath) : undefined;
+    const branchLabel = item.branch ?? (item.kind === "worktree" ? "worktree" : undefined);
+    const showFooter = !!branchLabel || orderedAgents.length > 0;
+
     return (
       <div
         key={item.id}
@@ -1308,21 +1368,85 @@ export function DesktopApp(): React.JSX.Element {
         onDragEnd={() => setDragging(undefined)}
       >
         <button
-          className="session"
+          className="session workspace-card"
           aria-current={workspace?.id === item.id ? "page" : undefined}
           disabled={pending}
           onClick={() => void chooseWorkspace(item.id, agentTab)}
         >
-          <span
-            className={`session-status ${item.unavailable ? "status-error" : activityClass[activity]}`}
-            title={item.unavailable ? "Unavailable" : activityLabel[activity]}
-          />
-          <span className="session-labels">
-            <span className="session-title">{label}</span>
-            {/* The branch or folder kind is not repeated here; only states that need attention. */}
-            {note && <small className="session-workspace-label">{note}</small>}
+          <span className="flex w-full items-center justify-between gap-2 text-xs">
+            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+              {projectLabel ? (
+                <>
+                  <span
+                    className={`inline-flex size-4 shrink-0 items-center justify-center rounded text-[9px] font-semibold tracking-tight ${monogramTone(projectLabel)}`}
+                    aria-hidden="true"
+                  >
+                    {projectMonogram(projectLabel)}
+                  </span>
+                  <span className="truncate text-xs">{projectLabel}</span>
+                </>
+              ) : (
+                <>
+                  <SquareDashed className="size-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                  <span className="truncate text-xs">No project</span>
+                </>
+              )}
+              {item.pinned && <Pin className="size-3 shrink-0 opacity-70" aria-label="Pinned" />}
+            </span>
+            <span className="shrink-0 text-[11px] tabular-nums">
+              {working ? (
+                <span className="inline-flex items-center gap-1 font-medium text-sky-600 dark:text-sky-400">
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                  {workingSince > 0 ? <Elapsed since={workingSince} /> : "Working"}
+                </span>
+              ) : needsYou ? (
+                <span className="font-medium text-warning">Needs you</span>
+              ) : failed ? (
+                <span className="font-medium text-destructive">
+                  {item.unavailable ? "Unavailable" : "Failed"}
+                </span>
+              ) : op && op.phase !== "ready" ? (
+                <span className="text-muted-foreground">{op.phase}</span>
+              ) : (
+                <span className="text-muted-foreground/80">
+                  <Ago at={lastAt} />
+                </span>
+              )}
+            </span>
           </span>
-          {agentLabel && <small className="session-agent">{agentLabel}</small>}
+          <span className="block w-full truncate text-[13.5px] font-medium leading-snug text-foreground">
+            {label}
+          </span>
+          {showFooter && (
+            <span className="flex w-full items-center justify-between gap-2 pt-0.5">
+              <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+                {branchLabel && (
+                  <>
+                    {item.kind === "worktree" ? (
+                      <FolderGit2 className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                    ) : (
+                      <GitBranch className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                    )}
+                    <span className="truncate font-mono" title={branchLabel}>
+                      {branchLabel}
+                    </span>
+                  </>
+                )}
+              </span>
+              {orderedAgents.length > 0 && (
+                <span className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {orderedAgents.map((id, index) => (
+                    <AgentIcon
+                      key={id}
+                      agentId={id}
+                      name={state?.agents.find((agent) => agent.id === id)?.name ?? id}
+                      active={index === orderedAgents.length - 1}
+                    />
+                  ))}
+                </span>
+              )}
+            </span>
+          )}
         </button>
       </div>
     );
@@ -1333,24 +1457,22 @@ export function DesktopApp(): React.JSX.Element {
           ...workspaceCommands(workspace)
             .filter((command) => !command.disabled)
             .map((command) => ({
-              label: `${command.label} workspace`,
+              label: `${command.label} chat`,
               detail: workspace.name ?? workspace.branch ?? name(workspace.directory),
               run: command.run,
             })),
-          ...(workspace.chat
-            ? []
-            : [
+          ...(workspace.projectPath
+            ? [
                 {
                   label: "Project setup",
-                  detail: `Setup script and files to copy · ${name(workspace.repositoryPath)}`,
-                  run: () => setProjectSettings(workspace.repositoryPath),
+                  detail: `Setup script and files to copy · ${name(workspace.projectPath)}`,
+                  run: () => setProjectSettings(workspace.projectPath),
                 },
-              ]),
+              ]
+            : []),
         ]
       : []),
-    workspace?.chat
-      ? { label: "New chat", run: newChat }
-      : { label: "New workspace", run: () => setWorkspaceDialog(workspace?.repositoryPath ?? "") },
+    { label: "New chat", run: () => setNewChatChoice({ current: workspace?.projectPath }) },
     { label: "Open project folder", run: () => void action(() => window.kairo.openWorkspace()) },
     { label: "Settings", run: () => setSettings(true) },
     {
@@ -1387,7 +1509,7 @@ export function DesktopApp(): React.JSX.Element {
   return (
     <div
       ref={paneArea}
-      className={`app-shell ${dragging ? "dragging" : ""} ${contextOpen && !starting && accessId && workspace ? "review-open" : ""} ${sidebarOpen ? "" : "sidebar-closed"}`}
+      className={`app-shell ${dragging ? "dragging" : ""} ${contextOpen && !starting && accessId && workspace ? "review-open" : ""} ${sidebarOpen ? "" : "sidebar-closed"} ${resizing === "sidebar" ? "sidebar-resizing" : ""}`}
       data-theme={theme}
       style={
         {
@@ -1410,20 +1532,14 @@ export function DesktopApp(): React.JSX.Element {
         state={state}
         groups={groups}
         chats={chats}
-        collapsed={collapsed}
-        setCollapsed={setCollapsed}
+        activityAt={workspaceActivityAt}
         renderWorkspace={renderWorkspace}
         menuHandlers={menuHandlers}
         projectActions={projectActions}
         action={action}
-        newChat={() => {
-          setSettings(false);
-          setWorkspaceDialog("");
-        }}
-        createChat={() => {
-          setSettings(false);
-          setWorkspaceDialog("");
-        }}
+        chooseNewChat={(current) =>
+          setNewChatChoice({ current: current ?? workspace?.projectPath })
+        }
         onSearch={() => setPalette("jump")}
         setWorkspaceDialog={setWorkspaceDialog}
         setOperationId={setOperationId}
@@ -1501,7 +1617,7 @@ export function DesktopApp(): React.JSX.Element {
               onClosePanel={() => setContextOpen(false)}
             />
           )}
-          <Suspense fallback={<p className="empty-small">Loading workspace…</p>}>
+          <Suspense fallback={<p className="empty-small">Loading…</p>}>
             {contextTab === "terminal" ? null : contextTab === "background" ? (
               <BackgroundPanel
                 key={workspace.id}
@@ -1545,7 +1661,6 @@ export function DesktopApp(): React.JSX.Element {
         archived={archived}
         archivedChats={archivedChats}
         pending={pending}
-        isChat={isChat}
         run={action}
         apply={apply}
         confirm={setConfirm}
@@ -1572,6 +1687,26 @@ export function DesktopApp(): React.JSX.Element {
           close={() => setWorkspaceDialog(undefined)}
         />
       )}
+      {newChatChoice && (
+        <NewChatDialog
+          folders={recentProjects(
+            groups.map((group) => group.path),
+            state?.workspaces ?? [],
+            workspaceActivityAt,
+          )}
+          current={newChatChoice.current}
+          error={newChatChoice.error}
+          pending={pending}
+          onOpen={(path, worktree) => void openNewChat(path, worktree)}
+          onNoProject={() => void openNewChat()}
+          onBrowse={() =>
+            void window.kairo.pickWorkspace().then((path) => {
+              if (path) void openNewChat(path);
+            })
+          }
+          close={() => setNewChatChoice(undefined)}
+        />
+      )}
       {projectSettings && (
         <ProjectSettings project={projectSettings} close={() => setProjectSettings(undefined)} />
       )}
@@ -1593,7 +1728,7 @@ export function DesktopApp(): React.JSX.Element {
       {newOpen && (
         <NewSessionDialog
           workspace={workspace}
-          isChat={!!workspace?.chat}
+          isChat={!workspace?.projectPath}
           runningAgents={runningAgents}
           picker={agentPicker()}
           error={error}
@@ -1607,14 +1742,14 @@ export function DesktopApp(): React.JSX.Element {
           onClose={() => setNewOpen(false)}
           onSeparateWorkspace={() => {
             setNewOpen(false);
-            if (workspace) setWorkspaceDialog(workspace.repositoryPath);
+            if (workspace?.projectPath) setWorkspaceDialog(workspace.projectPath);
           }}
           onOpen={() => void create()}
         />
       )}
       {rename && (
         <RenameDialog
-          noun={rename.terminal ? "terminal" : rename.workspace ? "workspace" : "session"}
+          noun={rename.terminal ? "terminal" : rename.workspace ? "chat" : "session"}
           value={rename.title}
           pending={pending}
           onChange={(title) => setRename({ ...rename, title })}

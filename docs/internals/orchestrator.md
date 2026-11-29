@@ -31,8 +31,8 @@ would kill them.
 - Inside a Git project a task gets its own worktree by default, so parallel tasks cannot overwrite
   each other. The branch starts from the parent's branch: the child sees committed work, not
   uncommitted changes. Merging it back is left to the user.
-- A `shared` task, or one outside Git, still has a private chat folder, but its agent works in the
-  parent's folder.
+- A `shared` task, or one outside Git, is a chat in the parent's folder and project. Its folder is
+  removed only with the last chat using it (see [Projects and chats](./projects-and-chats.md)).
 - Only a few tasks run at once and the rest queue, because each costs an agent process.
 
 ## Waiting and wake-ups

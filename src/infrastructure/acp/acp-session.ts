@@ -161,6 +161,8 @@ function toolUpdate(update: {
 
 /** Where a conversation stands while updates arrive; shared with the notification handler. */
 type Live = {
+  /** Set once a first message has been sent to this process. */
+  prompted?: boolean;
   sessionId?: string;
   /** A message of ours is being answered; text arriving outside one is the agent speaking up. */
   prompting?: boolean;
@@ -285,7 +287,9 @@ export class AcpSession {
           handlers.config?.(live.options);
           break;
         case "agent_message_chunk":
-          if (!live.replaying && update.content.type === "text") {
+          // Before the first message there is nothing to follow up on: text then is the adapter's
+          // own start-up noise (such as a plugin warning), which does not belong in the chat.
+          if (!live.replaying && live.prompted && update.content.type === "text") {
             if (!live.prompting) {
               // Nothing is waiting for this text, so no reply will flush it: do it once it stops.
               if (!live.buffer) handlers.woke?.();
@@ -420,6 +424,7 @@ export class AcpSession {
     if (this.live.buffer) this.handlers.item("agent", this.live.buffer);
     this.live.buffer = "";
     this.live.prompting = true;
+    this.live.prompted = true;
     const response = await this.guard(
       this.connection.agent.request(methods.agent.session.prompt, {
         sessionId: this.live.sessionId,

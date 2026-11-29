@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile, access } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { GitWorkspaces } from "./git-workspaces.js";
-import type { TaskWorkspace } from "../../domain/task-workspace.js";
+import type { FolderDescription } from "../../domain/task-workspace.js";
 
 async function fixture(t: TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "kairo-worktrees-")));
@@ -51,11 +51,7 @@ test("isolated worktrees share repository identity and preserve independent file
 
 test("worktree removal preserves edits, ignored files, unmerged commits and branch history", async (t) => {
   const { repo, git, worktrees } = await fixture(t);
-  const tree: TaskWorkspace = {
-    ...(await worktrees.create(repo, "kairo/remove")),
-    id: "fixture",
-    createdAt: Date.now(),
-  };
+  const tree: FolderDescription = await worktrees.create(repo, "kairo/remove");
   await writeFile(join(tree.directory, "hello.txt"), "changed\n");
   await assert.rejects(worktrees.remove(tree), /staged, unstaged/);
   git(["restore", "hello.txt"], tree.directory);
@@ -100,4 +96,12 @@ test("plain folders have no Git worktrees while missing directories still fail",
   assert.equal((await worktrees.describe(plain)).kind, "folder");
   assert.deepEqual(await worktrees.list(plain), []);
   await assert.rejects(worktrees.list(join(root, "missing")));
+});
+
+test("a worktree whose folder is already gone can still be removed", async (t) => {
+  const { repo, git, worktrees } = await fixture(t);
+  const tree = await worktrees.create(repo, "kairo/gone");
+  await rm(tree.directory, { recursive: true });
+  await worktrees.remove({ ...tree, managed: true });
+  assert.match(git(["branch", "--list", "kairo/gone"]), /kairo\/gone/);
 });

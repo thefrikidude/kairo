@@ -46,7 +46,7 @@ export function WorkspaceTitle({
       <Input
         ref={input}
         autoFocus
-        aria-label="Workspace name"
+        aria-label="Chat title"
         maxLength={200}
         className="h-8 w-48 text-sm font-semibold"
         value={draft}
@@ -86,7 +86,7 @@ export function WorkspaceTitle({
             variant="ghost"
             size="icon"
             className="size-8 rounded-l-none rounded-r-md text-muted-foreground"
-            aria-label="Workspace actions"
+            aria-label="Chat actions"
           >
             <ChevronDown />
           </Button>

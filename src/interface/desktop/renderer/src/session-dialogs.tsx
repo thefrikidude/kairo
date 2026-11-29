@@ -148,19 +148,19 @@ export function NewSessionDialog({
           New agent session
         </h2>
         <p className="empty-small text-left">
-          New agent tab in {workspace?.name}. Files and Git state are shared with this workspace’s
-          other tabs.
+          New agent tab in {workspace?.name}. Files and Git state are shared with this chat’s other
+          tabs.
         </p>
         {runningAgents > 0 && workspace && (
           <div className="shared-warning" role="note">
             <p>
               {runningAgents === 1 ? "An agent is" : `${runningAgents} agents are`} already running
-              here. Agents in the same workspace edit the same files, and Kairo cannot stop one from
+              here. Agents in the same folder edit the same files, and Kairo cannot stop one from
               overwriting the other.
             </p>
             {!isChat && (
               <Button variant="outline" size="sm" onClick={onSeparateWorkspace}>
-                Use a separate workspace instead
+                Start a chat in a worktree instead
               </Button>
             )}
           </div>

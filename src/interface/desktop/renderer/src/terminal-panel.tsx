@@ -15,7 +15,7 @@ import { navigateTabs } from "./tab-navigation.js";
 import { cn } from "./lib/utils.js";
 
 /**
- * The right panel's Terminal tab: this workspace's plain shells, one at a time. The live terminal
+ * The right panel's Terminal tab: this chat's plain shells, one at a time. The live terminal
  * itself is laid over `slotRef` by the terminal layer, so switching tabs never restarts a shell.
  */
 export function TerminalPanel({
@@ -184,7 +184,7 @@ export function TerminalPanel({
       <div className="relative min-h-0 flex-1" ref={slotRef}>
         {!shells.length && (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="text-sm text-muted-foreground">No terminals in this workspace yet.</p>
+            <p className="text-sm text-muted-foreground">No terminals in this chat yet.</p>
             <Button variant="outline" size="sm" disabled={creating} onClick={onAdd}>
               New terminal
             </Button>

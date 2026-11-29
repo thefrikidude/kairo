@@ -58,6 +58,14 @@ export function ago(since: number, now: number): string {
   return `${Math.round(hours / 24)}d`;
 }
 
+/** How long an agent has been working, such as "Working 12s", "Working 4m" or "Working 2h". */
+export function workingFor(since: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - since) / 1000));
+  if (seconds < 60) return `Working ${seconds}s`;
+  if (seconds < 3600) return `Working ${Math.floor(seconds / 60)}m`;
+  return `Working ${Math.floor(seconds / 3600)}h`;
+}
+
 /**
  * Agents running in terminals, one entry per workspace. Their state is guessed from the output
  * (see `TerminalActivity`), so every entry is marked as inferred.
@@ -82,7 +90,7 @@ export function terminalStatuses(
       source: "terminal",
       title:
         workspace.name ?? workspace.branch ?? workspace.directory.split("/").at(-1) ?? "Terminal",
-      project: workspace.repositoryPath.split("/").at(-1),
+      project: workspace.projectPath ? workspace.projectPath.split("/").at(-1) : "No project",
       state,
       detail: waiting
         ? "Waiting for you in the terminal"

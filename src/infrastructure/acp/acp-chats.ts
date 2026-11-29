@@ -340,6 +340,11 @@ export class AcpChats {
     });
   }
 
+  /** The agent that `config` and `commands` describe. */
+  agentOf(chatId: string): string | undefined {
+    return this.entries.get(chatId)?.agentId;
+  }
+
   /**
    * The slash commands for the chat: Kairo's own for this agent first, then the ones the agent
    * offers (the ones it offered last time until it has started).
@@ -440,8 +445,12 @@ export class AcpChats {
     const command = this.deps.command(agentId);
     if (!command) return;
     const entry = this.entry(chatId);
-    if (entry.live.busy || entry.session || entry.starting) return;
-    if (entry.agentId && entry.agentId !== agentId) this.reset(entry, chatId);
+    if (entry.live.busy) return;
+    if (entry.agentId && entry.agentId !== agentId) {
+      // Replacing the agent would kill its background commands; send() does that when asked to.
+      if (entry.background?.size) return;
+      this.reset(entry, chatId);
+    } else if (entry.session || entry.starting) return;
     this.adopt(entry, agentId);
     entry.directory = directory;
     // What the agent offered last time can be shown while it starts.
@@ -451,7 +460,13 @@ export class AcpChats {
     const probing = this.probing.get(agentId);
     const { generation } = entry;
     (probing
-      ? probing.catch(() => {}).then(() => this.ensure(chatId, entry, command, directory, agentId))
+      ? probing
+          .catch(() => {})
+          .then(() => {
+            // The chat may have switched agents while it waited.
+            if (entry.generation !== generation) throw new Error("The chat was closed.");
+            return this.ensure(chatId, entry, command, directory, agentId);
+          })
       : this.ensure(chatId, entry, command, directory, agentId)
     ).then(
       () => this.changed(chatId, true),
@@ -577,6 +592,7 @@ export class AcpChats {
     entry.stale = false;
     entry.config = undefined;
     entry.commands = undefined;
+    entry.pending = undefined;
   }
 
   /** Starts the agent process once; later callers share the same start. */

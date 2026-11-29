@@ -5,7 +5,9 @@ import { join } from "node:path";
  * newer than its daemon must not assume features the daemon lacks: when this changes, say in a
  * comment what the new version added, and gate the client's use of it on the daemon's version.
  */
-export const DAEMON_PROTOCOL_VERSION = 1;
+// 2: chats replace workspaces. A chat names its project in `projectPath` (no `repositoryPath` or
+// `chat` flag), and `session:new` takes a chat id instead of a folder.
+export const DAEMON_PROTOCOL_VERSION = 2;
 
 /** Exit code of a daemon that found another one already running, so a supervisor does not retry. */
 export const EXIT_ALREADY_RUNNING = 75;

@@ -42,15 +42,26 @@ export class WorkspaceLifecycle {
       (tree) => tree.directory === operation.directory && !tree.prunable,
     );
     if (!tree || tree.branch !== operation.branch) return undefined;
-    const workspace = this.store.registerWorkspace({
-      ...(await this.git.describe(operation.directory)),
+    // Adopting runs again after a restart or a retry; the worktree's chat is made only once.
+    const description = await this.git.describe(operation.directory);
+    const known =
+      (operation.workspaceId ? this.store.workspace(operation.workspaceId) : undefined) ??
+      this.store.managedChat(description.directory);
+    if (known?.removedAt) throw new Error("This chat was removed. Choose another folder.");
+    if (known) {
+      operation.workspaceId = known.id;
+      return known;
+    }
+    const chat = this.store.addChat({
+      ...description,
+      projectPath: operation.repositoryPath,
       managed: true,
       baseCommit: operation.baseCommit,
+      name: operation.name,
       parentChatId: operation.parentChatId,
     });
-    operation.workspaceId = workspace.id;
-    this.store.updateWorkspace(workspace.id, { name: operation.name });
-    return workspace;
+    operation.workspaceId = chat.id;
+    return chat;
   }
   busy(workspaceId: string): boolean {
     return this.store
@@ -90,22 +101,25 @@ export class WorkspaceLifecycle {
       input.name.length > 200 ||
       !input.selection
     )
-      throw new Error("Enter a workspace name and project.");
+      throw new Error("Enter a chat name and project.");
     const project = await this.git.describe(input.project);
     if (input.selection.kind !== "worktree") {
+      // The project folder (or an existing worktree) is shared: each new chat there is its own.
       const description =
         input.selection.kind === "folder"
           ? project
           : input.selection.kind === "existing"
             ? await this.git.existing(input.project, input.selection.directory)
             : undefined;
-      if (!description) throw new Error("Choose a workspace mode.");
-      const workspace = this.store.registerWorkspace(description);
-      if (workspace.archivedAt) throw new Error("Restore this workspace before adding tabs.");
-      this.store.updateWorkspace(workspace.id, { name: input.name.trim() });
+      if (!description) throw new Error("Choose where the chat runs.");
+      const chat = this.store.addChat({
+        ...description,
+        projectPath: project.repositoryPath,
+        name: input.name.trim(),
+      });
       this.store.setActiveSession(undefined);
-      this.store.setActiveWorkspace(workspace.id);
-      if (input.agentId) await this.launch(workspace.id, input.agentId);
+      this.store.setActiveWorkspace(chat.id);
+      if (input.agentId) await this.launch(chat.id, input.agentId);
       return;
     }
     await this.prepare({
@@ -187,7 +201,7 @@ export class WorkspaceLifecycle {
       (this.store.workspace(op.workspaceId)?.archivedAt ||
         this.store.workspace(op.workspaceId)?.removedAt)
     )
-      throw new Error("Restore this workspace before retrying.");
+      throw new Error("Restore this chat before retrying.");
     op.preferences = this.store.preferences(op.repositoryPath);
     op.error = undefined;
     op.phase = op.workspaceId ? "copy" : "checkout";
@@ -261,7 +275,7 @@ export class WorkspaceLifecycle {
           try {
             await this.launch(workspace.id, op.agentId);
           } catch (error) {
-            op.error = `Workspace ready; agent launch failed: ${error instanceof Error ? error.message : String(error)}`;
+            op.error = `Worktree ready; agent launch failed: ${error instanceof Error ? error.message : String(error)}`;
           }
         }
       } catch (error) {

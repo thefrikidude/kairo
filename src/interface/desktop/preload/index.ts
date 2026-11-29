@@ -33,8 +33,7 @@ const api: DesktopApi = {
   pickWorkspace: () => invoke("workspace:pick"),
   selectWorkspace: (id) => invoke("workspace:select", id),
   openSession: (id) => invoke("session:open", id),
-  newSession: (agentId, workspace, selection) =>
-    invoke("session:new", agentId, workspace, selection),
+  newSession: (agentId, chatId) => invoke("session:new", agentId, chatId),
   startSession: (id, mode) => invoke("session:start", id, mode),
   stopSession: (id) => invoke("session:stop", id),
   setNativeSession: (id, nativeSession) => invoke("session:native", id, nativeSession),
@@ -86,6 +85,7 @@ const api: DesktopApi = {
   onUsageChanged: (listener) => subscribe("usage:changed", listener),
   onOpenChat: (listener) => subscribe("attention:open", listener),
   dragWindow: (active) => ipcRenderer.invoke("window:drag", active),
+  titleBarDoubleClick: () => ipcRenderer.invoke("window:double-click"),
   onZoom: (listener) => subscribe("zoom:changed", listener),
   adjustZoom: (delta) => ipcRenderer.invoke("zoom:adjust", delta),
   resetZoom: () => ipcRenderer.invoke("zoom:reset"),

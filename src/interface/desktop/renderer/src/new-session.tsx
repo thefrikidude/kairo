@@ -138,13 +138,13 @@ export function NewSession({
           </button>
           {project && refs?.git && (
             <div className="flex items-center justify-between gap-3 border-t border-border px-4 py-2">
-              <span className="text-sm text-muted-foreground">Workspace</span>
+              <span className="text-sm text-muted-foreground">Runs in</span>
               <Select value={mode} onValueChange={(value) => setMode(value as typeof mode)}>
-                <SelectTrigger aria-label="Workspace type" className="h-8 border-0 text-sm">
+                <SelectTrigger aria-label="Chat folder" className="h-8 border-0 text-sm">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="worktree">Isolated worktree</SelectItem>
+                  <SelectItem value="worktree">New Git worktree</SelectItem>
                   <SelectItem value="folder">Project folder (shared)</SelectItem>
                 </SelectContent>
               </Select>
@@ -172,12 +172,16 @@ export function NewSession({
           leading={
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 text-sm font-normal">
-                  <Folder />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1.5 rounded-lg px-2 text-[13px] font-normal text-muted-foreground hover:text-foreground"
+                >
+                  <Folder className="size-3.5" />
                   <span className="max-w-40 truncate">
                     {project ? name(project) : "Choose folder"}
                   </span>
-                  <ChevronDown className="text-muted-foreground" />
+                  <ChevronDown className="size-3.5 opacity-70" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="min-w-52">
@@ -196,7 +200,10 @@ export function NewSession({
           }
           trailing={
             <Select value={agentId} disabled={pending || !agents.length} onValueChange={setAgentId}>
-              <SelectTrigger aria-label="Agent" className="h-8 max-w-48 border-0 text-sm">
+              <SelectTrigger
+                aria-label="Agent"
+                className="h-7 max-w-44 gap-1 border-0 px-2 text-[13px] font-normal text-muted-foreground hover:text-foreground [&>svg:last-child]:size-3.5 [&>svg:last-child]:opacity-70"
+              >
                 <SelectValue placeholder="No agents installed" />
               </SelectTrigger>
               <SelectContent>

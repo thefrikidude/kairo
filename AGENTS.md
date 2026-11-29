@@ -1,7 +1,7 @@
 # Kairo: guide for coding agents
 
 Kairo is a small local desktop app (macOS-first) for coding-agent terminals. You open projects,
-create workspaces (an existing checkout, a new Git worktree, or a plain folder), run agent CLIs
+start chats in them (in the project folder or a new Git worktree), run agent CLIs
 (Codex, Claude, OpenCode and 40+ more) in real terminals, and review Git changes beside them.
 Each agent CLI owns its models, authentication, conversation and approvals.
 
@@ -29,8 +29,8 @@ running anything that loads them, such as the Electron smoke scripts.
   - `agents`: the 45-agent catalog, install discovery, native-session capture and resume args.
   - `terminal`: PTY management and the working/waiting/idle activity inference.
   - `acp`: Agent Client Protocol chat sessions (agent child process, handshake, event mapping).
-  - `persistence`: the SQLite store for workspaces, sessions and chat history.
-  - `repository`, `workspaces`: Git worktrees and workspace lifecycle.
+  - `persistence`: the SQLite store for projects, chats, sessions and chat history.
+  - `repository`, `workspaces`: Git worktrees and their preparation.
   - `tools`: read-only review (`workspace-review`) and file browsing (`workspace-files`).
 - `src/interface/desktop`: the app shell.
   - `main` (Electron main process), `preload`, `backend` (Node child process), `renderer`
@@ -60,9 +60,11 @@ launched with `--daemon`. Changing the wire format means bumping `DAEMON_PROTOCO
 
 ## Chat and data model
 
-- A chat is a workspace with `chat: true` (not a path comparison). Its thread id is the workspace
-  id; a chat has no session row. `kind` still describes the checkout (folder, checkout, worktree).
-- Chat history is `chat_events`, an append-only journal keyed `(workspace_id, seq)`. Store finished
+- A project holds chats; a chat (table `chats`) has a `project_path` or none, and several chats can
+  share a folder. Code still calls a chat a workspace (`TaskWorkspace`, `workspaceId`). Read
+  `docs/internals/projects-and-chats.md` before changing either. `kind` still describes the folder
+  (folder, checkout, worktree).
+- Chat history is `chat_events`, an append-only journal keyed `(chat_id, seq)`. Store finished
   items only, never streamed deltas. ACP has no replay cursor, so this journal is the source of truth.
 - `localStorage` is for UI-only preferences (theme, widths, collapsed sections). Anything the
   backend or a future daemon needs goes in SQLite.
