@@ -44,7 +44,7 @@ import { activityClass, activityLabel } from "./activity.js";
 import { monogramTone, projectMonogram, Sidebar } from "./sidebar.js";
 import { SettingsDialog } from "./settings-screen.js";
 import { AgentPicker, ConfirmDialog, NewSessionDialog, RenameDialog } from "./session-dialogs.js";
-import { HomeScreen, seedThread, type Recent } from "./home-screen.js";
+import { HomeScreen, seedThread } from "./home-screen.js";
 import { NewSession, type StartOptions } from "./new-session.js";
 import { WorkspaceDialog, ProjectSettings } from "./workspace-dialog.js";
 import { WorkspacePalette, type PaletteCommand } from "./workspace-palette.js";
@@ -54,6 +54,8 @@ const FileBrowser = lazy(() => import("./file-browser.js"));
 const ReviewPanel = lazy(() => import("./review-panel.js"));
 const BackgroundPanel = lazy(() => import("./background-panel.js"));
 import type { ThemeChoice } from "./settings-screen.js";
+import { recentProjects } from "./sidebar-model.js";
+import { NewChatDialog } from "./new-chat-dialog.js";
 const name = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const storedNumber = (key: string, fallback: number, min: number, max: number) => {
@@ -92,6 +94,8 @@ export function DesktopApp(): React.JSX.Element {
   const [creatingShell, setCreatingShell] = useState(false);
   const [settings, setSettings] = useState(false);
   const [workspaceDialog, setWorkspaceDialog] = useState<string>();
+  /** Open while the user chooses where a new chat runs. */
+  const [newChatChoice, setNewChatChoice] = useState<{ current?: string; error?: string }>();
   const [projectSettings, setProjectSettings] = useState<string>();
   const [palette, setPalette] = useState<"jump" | "file">();
   const [operationId, setOperationId] = useState<string>();
@@ -497,7 +501,7 @@ export function DesktopApp(): React.JSX.Element {
   }, [accessId, contextOpen, scope, workspace?.removedAt, settings]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (document.querySelector("dialog[open]")) return;
+      if (document.querySelector("dialog[open], [role=dialog][data-state=open]")) return;
       const modifier = navigator.userAgent.includes("Mac") ? event.metaKey : event.ctrlKey;
       if (modifier && ["j", "p"].includes(event.key.toLowerCase())) {
         event.preventDefault();
@@ -513,10 +517,8 @@ export function DesktopApp(): React.JSX.Element {
         event.preventDefault();
         const key = event.key.toLowerCase();
         if (key === "b") setSidebarOpen((value) => !value);
-        else if (key === "n") {
-          if (workspace?.projectPath) setWorkspaceDialog(workspace.projectPath);
-          else newChat();
-        } else {
+        else if (key === "n") setNewChatChoice({ current: workspace?.projectPath });
+        else {
           setContextTab(key === "e" ? "files" : "changes");
           setContextOpen(true);
         }
@@ -623,6 +625,40 @@ export function DesktopApp(): React.JSX.Element {
   const openFromOutside = useRef(chooseWorkspace);
   openFromOutside.current = chooseWorkspace;
   useEffect(() => window.kairo.onOpenChat((id) => void openFromOutside.current(id)), []);
+  /** Creates the chat chosen in the New chat dialog and shows it. */
+  const openNewChat = async (path?: string, worktree = false) => {
+    setPending(true);
+    try {
+      let value: DesktopBootstrap;
+      if (!path) value = await window.kairo.createChat();
+      else {
+        const refs = worktree ? await window.kairo.projectRefs(path) : undefined;
+        if (refs && !refs.git)
+          throw new Error("This folder is not a Git project, so it cannot have a worktree.");
+        value = await window.kairo.createWorkspace({
+          project: path,
+          name: "New chat",
+          selection: refs
+            ? { kind: "worktree", branch: "", baseRef: refs.defaultRef }
+            : { kind: "folder" },
+        });
+      }
+      // A worktree is prepared in the background; its progress is shown until the chat is ready.
+      const operationStarted = value.operations.find(
+        (item) => !state?.operations.some((old) => old.id === item.id),
+      );
+      selectionVersion.current++;
+      setSettings(false);
+      setStarting(false);
+      setOperationId(operationStarted?.id);
+      apply(value);
+      setNewChatChoice(undefined);
+    } catch (cause) {
+      setNewChatChoice((choice) => choice && { ...choice, error: message(cause) });
+    } finally {
+      setPending(false);
+    }
+  };
   /** Creates the chat or workspace chosen on the start screen and opens it with the first message. */
   const startConversation = async (options: StartOptions) => {
     const agentName = state?.agents.find((agent) => agent.id === options.agentId)?.name;
@@ -986,24 +1022,6 @@ export function DesktopApp(): React.JSX.Element {
             ]
           : []
   ).map((item) => ({ ...item, label: `${item.label} tab` }));
-  /** Sessions worth picking up again: the most recently used workspaces other than this one. */
-  const recentsFor = (excludeId?: string): Recent[] => {
-    const seen = new Set<string>(excludeId ? [excludeId] : []);
-    const list: Recent[] = [];
-    for (const session of [...(state?.sessions ?? [])].sort((a, b) => b.updatedAt - a.updatedAt)) {
-      const owner = state?.workspaces.find((w) => w.id === session.workspaceId);
-      if (!owner || owner.removedAt || owner.archivedAt || seen.has(owner.id)) continue;
-      seen.add(owner.id);
-      list.push({
-        id: owner.id,
-        title: owner.name ?? owner.branch ?? name(owner.directory),
-        detail:
-          state?.agents.find((agent) => agent.id === session.agentId)?.name ?? session.agentId,
-      });
-      if (list.length === 4) break;
-    }
-    return list;
-  };
   const renderLeaf = (item: Leaf) => {
     const drop = (
       <DropZones
@@ -1040,8 +1058,7 @@ export function DesktopApp(): React.JSX.Element {
                   chatId={owner.id}
                   location={owner.projectPath ? name(owner.projectPath) : "This computer"}
                   agents={installedAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
-                  recents={recentsFor(owner.id)}
-                  onOpenRecent={(id) => void chooseWorkspace(id)}
+                  onOpenChat={(id) => void chooseWorkspace(id)}
                   onShowBackground={showBackground}
                   onOpenProject={() => void action(() => window.kairo.openWorkspace())}
                   onNewChat={newChat}
@@ -1187,8 +1204,7 @@ export function DesktopApp(): React.JSX.Element {
                 chatId={workspace.id}
                 location={workspace.projectPath ? name(workspace.projectPath) : "This computer"}
                 agents={installedAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
-                recents={recentsFor(workspace.id)}
-                onOpenRecent={(id) => void chooseWorkspace(id)}
+                onOpenChat={(id) => void chooseWorkspace(id)}
                 onShowBackground={showBackground}
                 onOpenProject={() => void action(() => window.kairo.openWorkspace())}
                 onNewChat={newChat}
@@ -1456,12 +1472,7 @@ export function DesktopApp(): React.JSX.Element {
             : []),
         ]
       : []),
-    workspace?.projectPath
-      ? {
-          label: `New chat in ${name(workspace.projectPath)}`,
-          run: () => setWorkspaceDialog(workspace.projectPath),
-        }
-      : { label: "New chat", run: newChat },
+    { label: "New chat", run: () => setNewChatChoice({ current: workspace?.projectPath }) },
     { label: "Open project folder", run: () => void action(() => window.kairo.openWorkspace()) },
     { label: "Settings", run: () => setSettings(true) },
     {
@@ -1526,10 +1537,9 @@ export function DesktopApp(): React.JSX.Element {
         menuHandlers={menuHandlers}
         projectActions={projectActions}
         action={action}
-        createChat={() => {
-          setSettings(false);
-          newChat();
-        }}
+        chooseNewChat={(current) =>
+          setNewChatChoice({ current: current ?? workspace?.projectPath })
+        }
         onSearch={() => setPalette("jump")}
         setWorkspaceDialog={setWorkspaceDialog}
         setOperationId={setOperationId}
@@ -1675,6 +1685,26 @@ export function DesktopApp(): React.JSX.Element {
             if (op) setOperationId(op.id);
           }}
           close={() => setWorkspaceDialog(undefined)}
+        />
+      )}
+      {newChatChoice && (
+        <NewChatDialog
+          folders={recentProjects(
+            groups.map((group) => group.path),
+            state?.workspaces ?? [],
+            workspaceActivityAt,
+          )}
+          current={newChatChoice.current}
+          error={newChatChoice.error}
+          pending={pending}
+          onOpen={(path, worktree) => void openNewChat(path, worktree)}
+          onNoProject={() => void openNewChat()}
+          onBrowse={() =>
+            void window.kairo.pickWorkspace().then((path) => {
+              if (path) void openNewChat(path);
+            })
+          }
+          close={() => setNewChatChoice(undefined)}
         />
       )}
       {projectSettings && (

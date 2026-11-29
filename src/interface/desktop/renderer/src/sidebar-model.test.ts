@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TaskWorkspace } from "../../shared/api.js";
-import { projectMatches, sidebarItems } from "./sidebar-model.js";
+import { projectMatches, sidebarItems, recentProjects, shortParentPath } from "./sidebar-model.js";
 
 const item = (id: string, extra: Partial<TaskWorkspace> = {}) =>
   ({
@@ -55,4 +55,27 @@ test("project search matches the name, not the folders above it", () => {
   assert.equal(projectMatches("/private/var/repos/kairo", "  KAI "), true);
   assert.equal(projectMatches("/private/var/repos/kairo", "var"), false);
   assert.equal(projectMatches("/private/var/repos/kairo", ""), true);
+});
+
+test("projects are ordered by their latest chat, then newest added", () => {
+  const times: Record<string, number> = { old: 1, fresh: 5, archived: 9, gone: 99 };
+  const chat = (id: string, projectPath: string, extra = {}) => item(id, { projectPath, ...extra });
+  const list = [
+    chat("old", "/a"),
+    chat("fresh", "/b"),
+    chat("archived", "/c", { archivedAt: 1 }),
+    chat("gone", "/a", { removedAt: 1 }),
+  ];
+  assert.deepEqual(
+    recentProjects(["/a", "/b", "/c", "/empty-old", "/empty-new"], list, (c) => times[c.id]!),
+    ["/c", "/b", "/a", "/empty-new", "/empty-old"],
+  );
+});
+
+test("shortParentPath keeps home and shallow paths readable and condenses deep ones", () => {
+  assert.equal(shortParentPath("/Users/alice/kairo"), "~");
+  assert.equal(shortParentPath("/Users/alice/projects/kairo"), "~/projects");
+  assert.equal(shortParentPath("/Users/alice/Computer-Science/projects/kairo"), "~/…/projects");
+  assert.equal(shortParentPath("/opt/kairo"), "/opt");
+  assert.equal(shortParentPath("/private/var/folders/8l/abc/T/tmp123/billing-api"), "…/tmp123");
 });

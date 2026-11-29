@@ -1007,6 +1007,15 @@ export async function createTerminalDesktopRuntime(
         const target = workspace(first);
         const body = chatEvent({ kind: "user", text: second.trim() });
         if (!body.text) throw new Error("Write a message first.");
+        // An untitled chat takes its name from the first thing asked of it.
+        if (
+          target.name === "New chat" &&
+          !store.chatThread(target.id).events.some((event) => event.kind === "user")
+        ) {
+          const title = body.text.split(/\s+/).slice(0, 6).join(" ").slice(0, 60);
+          store.updateWorkspace(target.id, { name: title });
+          emit("sessions:changed", undefined);
+        }
         // While the agent is waiting on a question of its own, the next message is the answer.
         if (chats.asking(target.id)) {
           store.appendChat(target.id, [body]);

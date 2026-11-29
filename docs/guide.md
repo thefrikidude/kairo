@@ -5,7 +5,7 @@ The details behind the [README](../README.md).
 ## Projects and chats
 
 1. Select **Add folder** in the sidebar (or **Open project folder** in the command palette) and choose a local folder. It becomes a project.
-2. Select **New chat** (Cmd/Ctrl+Shift+N, or the **+** next to a project). Name it, pick a project or **No project (this computer)**, choose where it runs, and pick an agent or **Kairo chat (choose the agent in the chat)**. Starting ref and branch name are under **Advanced**.
+2. Select **New chat** (sidebar or Cmd/Ctrl+Shift+N) and choose where it runs: a recent folder, **No project**, or **Open folder…**. Search by name, or press Enter for the highlighted folder; Cmd/Ctrl+Enter starts it in a new Git worktree instead. The chat takes its name from your first message. For a named chat, an existing worktree or another agent, use the **+** next to a project in the sidebar filter.
 3. In a chat, use **New agent** for another agent tab and **Terminal** for a plain shell. Every tab in a chat shares its folder, files and Git state.
 4. Select **Open agent terminal** for a stopped session. Kairo runs the CLI in an interactive shell.
 
