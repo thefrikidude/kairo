@@ -4,8 +4,8 @@ import {
   FolderOpen,
   GitCompareArrows,
   Layers,
-  PanelRight,
   Plus,
+  SquareMenu,
   SquareTerminal,
 } from "lucide-react";
 import { Button } from "./components/ui/button.js";
@@ -158,7 +158,7 @@ export function TopbarActions({
         disabled={!canOpenDetails}
         onClick={onDetails}
       >
-        <PanelRight />
+        <SquareMenu />
       </Button>
     </div>
   );
