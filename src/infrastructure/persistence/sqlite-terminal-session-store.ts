@@ -18,13 +18,11 @@ import type {
   ChatToolCall,
 } from "../../domain/chat.js";
 import type { DelegatedTask, TaskStatus } from "../../domain/delegation.js";
-import type { NativeAgentSession, TerminalSession } from "../../domain/terminal-agent.js";
-import { agentDefinition, normalizeNativeSession } from "../agents/terminal-agent-catalog.js";
 import { databasePath, ensureStateDir } from "../filesystem/platform-paths.js";
 import { migrateToVersion12 } from "./workspace-migrations.js";
 
 /** The schema version this code writes; see the numbered migrations in `open`. */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 const userVersion = (db: Database.Database) =>
   db.pragma("user_version", { simple: true }) as number;
@@ -65,9 +63,9 @@ export class SqliteTerminalSessionStore {
       backUpBeforeMigrating(db, file);
       // Everything up to version 12 describes the older workspace tables, which version 13
       // replaces; a database already past it skips all of it.
-      if (userVersion(db) < SCHEMA_VERSION) migrateToVersion12(db);
-      if (userVersion(db) < SCHEMA_VERSION)
-        SqliteTerminalSessionStore.migrateToChats(db, chatsRootFor(file));
+      if (userVersion(db) < 13) migrateToVersion12(db);
+      if (userVersion(db) < 13) SqliteTerminalSessionStore.migrateToChats(db, chatsRootFor(file));
+      if (userVersion(db) < 14) SqliteTerminalSessionStore.migrateDropAgentSessions(db);
       db.pragma("foreign_keys=ON");
       return new SqliteTerminalSessionStore(db);
     } catch (error) {
@@ -141,6 +139,15 @@ export class SqliteTerminalSessionStore {
         ALTER TABLE workspace_operations RENAME TO worktree_preparations;
         UPDATE desktop_state SET key='active_chat' WHERE key='active_workspace';`);
       db.pragma("user_version = 13");
+    })();
+  }
+  /** Version 14: agent terminal sessions are removed; chats and plain shells remain. */
+  private static migrateDropAgentSessions(db: Database.Database): void {
+    db.transaction(() => {
+      db.exec(`DROP TABLE IF EXISTS terminal_sessions;
+        DELETE FROM desktop_state WHERE key='active_session';
+        UPDATE chats SET last_tab=NULL WHERE last_tab LIKE 'session:%';`);
+      db.pragma("user_version = 14");
     })();
   }
   close(): void {
@@ -828,102 +835,10 @@ export class SqliteTerminalSessionStore {
     if (result.changes !== 1) throw new Error("Chat not found.");
   }
 
-  create(workspaceId: string, agentId: string, title?: string): TerminalSession {
-    const workspace = this.workspace(workspaceId);
-    if (!workspace || workspace.removedAt) throw new Error("This chat is unavailable.");
-    const agent = agentDefinition(agentId);
-    const session: TerminalSession = {
-      id: randomUUID(),
-      workspaceId,
-      agentId,
-      title: this.title(title ?? agent.name),
-      transport: "pty",
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    this.db
-      .prepare(
-        "INSERT INTO terminal_sessions(id, chat_id, agent_id, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(session.id, workspaceId, agentId, session.title, session.createdAt, session.updatedAt);
-    return session;
-  }
   private title(value: unknown): string {
     if (typeof value !== "string" || !value.trim() || value.length > 200)
-      throw new Error("Enter a session name between 1 and 200 characters.");
+      throw new Error("Enter a name between 1 and 200 characters.");
     return value.trim().replace(/\s+/g, " ");
-  }
-  private row(row: Record<string, unknown>): TerminalSession {
-    return {
-      id: String(row.id),
-      workspaceId: String(row.chat_id),
-      agentId: String(row.agent_id),
-      title: String(row.title),
-      createdAt: Number(row.created_at),
-      updatedAt: Number(row.updated_at),
-      transport: row.transport === "acp" ? "acp" : "pty",
-      delegatedFrom: row.delegated_from == null ? undefined : String(row.delegated_from),
-      lastStartedAt: row.last_started_at == null ? undefined : Number(row.last_started_at),
-      archivedAt: row.archived_at == null ? undefined : Number(row.archived_at),
-      nativeSession:
-        row.native_session_json == null
-          ? undefined
-          : normalizeNativeSession(JSON.parse(String(row.native_session_json))),
-    };
-  }
-  get(id: string): TerminalSession | undefined {
-    const row = this.db.prepare("SELECT * FROM terminal_sessions WHERE id=?").get(id) as
-      Record<string, unknown> | undefined;
-    return row ? this.row(row) : undefined;
-  }
-  list(archived = false): TerminalSession[] {
-    return (
-      this.db
-        .prepare(
-          `SELECT * FROM terminal_sessions WHERE archived_at IS ${archived ? "NOT " : ""}NULL ORDER BY updated_at DESC`,
-        )
-        .all() as Record<string, unknown>[]
-    ).map((row) => this.row(row));
-  }
-  rename(id: string, title: unknown): void {
-    this.update(id, "title", this.title(title));
-  }
-  archive(id: string): void {
-    this.update(id, "archived_at", Date.now());
-  }
-  restore(id: string): void {
-    const session = this.get(id);
-    if (!session || this.workspace(session.workspaceId)?.removedAt)
-      throw new Error("This session's chat is unavailable.");
-    this.update(id, "archived_at", null);
-  }
-  markStarted(id: string, at: number): void {
-    if (
-      this.db.prepare("UPDATE terminal_sessions SET last_started_at=? WHERE id=?").run(at, id)
-        .changes !== 1
-    )
-      throw new Error("Session not found.");
-  }
-  clearNativeSession(id: string): void {
-    this.update(id, "native_session_json", null);
-  }
-  setNativeSession(id: string, value: NativeAgentSession): void {
-    this.update(id, "native_session_json", JSON.stringify(normalizeNativeSession(value)));
-  }
-  private update(
-    id: string,
-    column: "title" | "archived_at" | "native_session_json",
-    value: string | number | null,
-  ): void {
-    const result = this.db
-      .prepare(`UPDATE terminal_sessions SET ${column}=?, updated_at=? WHERE id=?`)
-      .run(value, Date.now(), id);
-    if (result.changes !== 1) throw new Error("Session not found.");
-  }
-  delete(id: string): void {
-    const result = this.db.prepare("DELETE FROM terminal_sessions WHERE id=?").run(id);
-    if (result.changes !== 1) throw new Error("Session not found.");
-    if (this.activeSessionId() === id) this.setActiveSession(undefined);
   }
   activeWorkspaceId(): string | undefined {
     const row = this.db.prepare("SELECT value FROM desktop_state WHERE key='active_chat'").get() as
@@ -943,12 +858,6 @@ export class SqliteTerminalSessionStore {
       )
       .run(id);
   }
-  activeSessionId(): string | undefined {
-    const row = this.db
-      .prepare("SELECT value FROM desktop_state WHERE key='active_session'")
-      .get() as { value: string } | undefined;
-    return row?.value;
-  }
   /** Whether the user turned agent orchestration on or off in Settings; undefined if never set. */
   orchestratorEnabled(): boolean | undefined {
     const row = this.db
@@ -963,20 +872,5 @@ export class SqliteTerminalSessionStore {
         "INSERT INTO desktop_state(key,value) VALUES ('orchestrator_enabled', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
       )
       .run(enabled ? "1" : "0");
-  }
-  setActiveSession(id: string | undefined): void {
-    if (!id) {
-      this.db.prepare("DELETE FROM desktop_state WHERE key='active_session'").run();
-      return;
-    }
-    const session = this.get(id);
-    if (!session || session.archivedAt) throw new Error("Choose an active session.");
-    this.setActiveWorkspace(session.workspaceId);
-    this.updateWorkspace(session.workspaceId, { lastTab: `session:${id}` });
-    this.db
-      .prepare(
-        "INSERT INTO desktop_state(key,value) VALUES ('active_session', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-      )
-      .run(id);
   }
 }

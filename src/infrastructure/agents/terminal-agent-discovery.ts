@@ -4,20 +4,11 @@ import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import type {
-  NativeAgentSession,
-  TerminalAgentInfo,
-  TerminalLaunch,
-} from "../../domain/terminal-agent.js";
-import {
-  agentDefinition,
-  canResumeAgent,
-  nativeResumeArgs,
-  nativePickerArgs,
-  terminalAgentCatalog,
-} from "./terminal-agent-catalog.js";
+import type { TerminalAgentInfo } from "../../domain/terminal-agent.js";
+import { terminalAgentCatalog } from "./terminal-agent-catalog.js";
 
 const execute = promisify(execFile);
+
 /** Obtain only PATH, including shell-managed Node/CLI installs when launched through Finder. */
 async function loginPath(): Promise<string | undefined> {
   if (process.platform === "win32") return undefined;
@@ -96,7 +87,7 @@ export class TerminalAgentDiscovery {
     }
     return undefined;
   }
-  /** Refreshes at creation time, never treating the last detection as permission to launch. */
+  /** Refreshes the list of installed agents. */
   async refresh(): Promise<TerminalAgentInfo[]> {
     if (this.refreshPromise) return this.refreshPromise;
     const pending = this.detect();
@@ -129,8 +120,6 @@ export class TerminalAgentDiscovery {
         ...agent,
         installed,
         executable: installed ? executable : undefined,
-        resumable: canResumeAgent(agent.id),
-        resumePicker: !!nativePickerArgs(agent.id),
         unavailableReason: installed
           ? undefined
           : missing.length
@@ -138,33 +127,5 @@ export class TerminalAgentDiscovery {
             : `Install ${agent.name} and refresh agents.`,
       };
     });
-  }
-  async launch(
-    id: string,
-    sessionId: string,
-    nativeSession?: NativeAgentSession,
-    picker = false,
-    directory?: string,
-  ): Promise<TerminalLaunch> {
-    const definition = agentDefinition(id);
-    const detected = (await this.refresh()).find((agent) => agent.id === id)!;
-    if (!detected.installed || !detected.executable) throw new Error(detected.unavailableReason);
-    const recovery = picker
-      ? nativePickerArgs(id)
-      : nativeSession
-        ? nativeResumeArgs(id, nativeSession)
-        : [];
-    if (!recovery) throw new Error("This agent needs an exact native session ID to resume.");
-    return {
-      executable: detected.executable,
-      args: [
-        ...definition.args,
-        ...recovery,
-        ...(id === "codex" && directory ? ["--cd", directory] : []),
-      ],
-      env: { ...definition.env, PATH: await this.environmentPath() },
-      title: definition.name,
-      sessionId,
-    };
   }
 }

@@ -85,13 +85,12 @@ export type ProjectPreferences = {
 
 export type ChatLineageItem = {
   id: string;
-  kind: "task" | "session" | "agent";
+  kind: "task" | "agent";
   title: string;
   role?: string;
   agentId?: string;
   status: "running" | "waiting" | "completed" | "failed" | "cancelled" | "interrupted" | "idle";
   chatId?: string;
-  sessionId?: string;
   createdAt: number;
   finishedAt?: number;
 };
@@ -136,7 +135,6 @@ export type WorkspaceCreation = {
   project: string;
   name: string;
   selection: WorkspaceSelection;
-  agentId?: string;
 };
 export type WorkspaceOperation = {
   id: string;
@@ -145,7 +143,6 @@ export type WorkspaceOperation = {
   name: string;
   branch?: string;
   baseCommit?: string;
-  agentId?: string;
   /** Set when an orchestrator chat asked for this worktree for one of its tasks. */
   parentChatId?: string;
   workspaceId?: string;

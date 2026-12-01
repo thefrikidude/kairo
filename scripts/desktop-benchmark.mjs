@@ -34,10 +34,12 @@ const store = await SqliteTerminalSessionStore.open(seed);
 const worktrees = new GitWorkspaces(join(root, "worktrees"));
 for (let index = 0; index < 24; index += 1) {
   const tree = await worktrees.create(project, `kairo/benchmark-${index}`);
-  const workspace = store.addChat({ ...tree, projectPath: tree.repositoryPath });
-  const session = store.create(workspace.id, "codex");
-  if (index === 0 && !process.env.KAIRO_BENCH_EMPTY) store.setActiveSession(session.id);
-  store.rename(session.id, `Benchmark session ${index + 1}`);
+  const workspace = store.addChat({
+    ...tree,
+    projectPath: tree.repositoryPath,
+    name: `Benchmark chat ${index + 1}`,
+  });
+  if (index === 0 && !process.env.KAIRO_BENCH_EMPTY) store.setActiveWorkspace(workspace.id);
 }
 store.close();
 const bin = join(root, "bin"),

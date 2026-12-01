@@ -17,9 +17,9 @@ first: starting a chat picks where it runs. Terms are defined in [GLOSSARY.md](.
 - Several chats can have the same `directory`. They see the same files, branch and running
   processes (a dev server's port, for example), but not each other's conversation. Nothing locks a
   folder to one chat; use a worktree when two agents must not touch the same files.
-- A chat's agent terminals (`terminal_sessions.chat_id`) and plain shells belong to that chat
-  alone, even when another chat shares the folder. They start in the chat's folder, except that a
-  chat with no project opens shells in the home folder, because its private folder is empty.
+- A chat's plain shells belong to that chat alone, even when another chat shares the folder. They
+  start in the chat's folder, except that a chat with no project opens shells in the home folder,
+  because its private folder is empty.
 - A delegated task is a chat with `parent_chat_id`. It is listed under its parent, never as a row
   of its own, and is in the parent's project even when it runs in its own worktree. See
   [Orchestrator](./orchestrator.md).
@@ -61,8 +61,10 @@ host (`local`) stay attached without rewriting them. The other tables are rename
   gives one consistent file including what is still in the WAL. A new, empty database is not backed
   up. To undo the migration, quit Kairo, stop the daemon, and put the backup in place of the
   database. An older build cannot open a version 13 database.
-- The wire format changed with it, so `DAEMON_PROTOCOL_VERSION` is 2: an older daemon is replaced
-  once idle.
+- The wire format changed when PTY agent sessions were removed, so `DAEMON_PROTOCOL_VERSION` is 3:
+  an older daemon is replaced once idle. Schema version 14 drops the legacy `terminal_sessions`
+  table, deletes `desktop_state.active_session`, and clears `session:*` `last_tab` entries while
+  keeping chats, chat history, and plain terminal state.
 
 ## Traps
 

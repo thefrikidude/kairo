@@ -1,9 +1,9 @@
 # Kairo: guide for coding agents
 
-Kairo is a small local desktop app (macOS-first) for coding-agent terminals. You open projects,
-start chats in them (in the project folder or a new Git worktree), run agent CLIs
-(Codex, Claude, OpenCode and 40+ more) in real terminals, and review Git changes beside them.
-Each agent CLI owns its models, authentication, conversation and approvals.
+Kairo is a small local desktop app (macOS-first) for coding-agent chats. You open projects,
+start chats in them (in the project folder or a new Git worktree), talk to coding agents over
+ACP (Claude and Codex), open plain terminals beside them, and review Git changes.
+Each agent owns its models, authentication, conversation and approvals.
 
 Stack: TypeScript (strict, ESM), React, Electron, Vite, a Node.js backend, xterm.js + node-pty,
 better-sqlite3, and the installed `git` CLI. Node 24.21+ and pnpm are required (see `.nvmrc`).
@@ -24,12 +24,12 @@ running anything that loads them, such as the Electron smoke scripts.
 
 ## Layout
 
-- `src/domain`: plain types (`TaskWorkspace`, `TerminalSession`, `WorkspaceTerminal`).
+- `src/domain`: plain types (`TaskWorkspace`, `TerminalAgent`, `WorkspaceTerminal`).
 - `src/infrastructure`: everything that touches the outside world.
-  - `agents`: the 45-agent catalog, install discovery, native-session capture and resume args.
-  - `terminal`: PTY management and the working/waiting/idle activity inference.
+  - `agents`: the 45-agent catalog and install discovery.
+  - `terminal`: plain-shell PTY management and activity inference.
   - `acp`: Agent Client Protocol chat sessions (agent child process, handshake, event mapping).
-  - `persistence`: the SQLite store for projects, chats, sessions and chat history.
+  - `persistence`: the SQLite store for projects, chats, tasks and chat history.
   - `repository`, `workspaces`: Git worktrees and their preparation.
   - `tools`: read-only review (`workspace-review`) and file browsing (`workspace-files`).
 - `src/interface/desktop`: the app shell.
@@ -119,18 +119,14 @@ Most changes need no documentation update; the code can be read.
 
 ## Boundaries and direction
 
-- Terminals are the foundation: agents run as their normal interactive CLIs in a PTY.
-- Kairo has no built-in model engine, API-key settings, or automatic agent delegation today.
-- In progress: a chat mode that talks to agents through ACP, which here means Agent Client
-  Protocol (UI to one agent), not Agent Communication Protocol. It uses the pinned
-  `@agentclientprotocol/sdk` and starts with `@agentclientprotocol/claude-agent-acp`; Codex
-  chats use `@agentclientprotocol/codex-acp` (profiles are in `acp-profiles.ts`; Codex sends a
-  command's output in `_meta.terminal_output_delta`, not in `content`). Terminals stay
-  PTY-based and fully working; chat is an additional mode.
-- Not built: A2A-shaped tasks for hand-off between agents (`delegated_from` on sessions is the only
-  groundwork).
-- Reference implementations are checked out read-only under `~/Computer-Science/open-source/`.
-  Use them for ACP handshake and journaling patterns; none of them implements A2A.
+- Kairo has no built-in model engine or API-key settings; each agent keeps its own login, models,
+  and approvals.
+- Chats talk to agents through ACP, which here means Agent Client Protocol (UI to one agent),
+  not Agent Communication Protocol. It uses the pinned `@agentclientprotocol/sdk` with
+  `@agentclientprotocol/claude-agent-acp` for Claude and `@agentclientprotocol/codex-acp` for
+  Codex (profiles are in `acp-profiles.ts`; Codex sends a command's output in
+  `_meta.terminal_output_delta`, not in `content`). Plain user shells stay PTY-based in the
+  right-hand Terminal panel.
 - Git operations shell out to `git` with `GIT_OPTIONAL_LOCKS=0` and literal pathspecs. Keep
   review code read-only so it never refreshes or locks the user's index.
 - macOS is the primary platform (for example, "Open in Cursor" is macOS-only).

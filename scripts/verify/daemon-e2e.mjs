@@ -65,6 +65,10 @@ const terminals = () =>
     "window.kairo.listTerminals().then((t) => t.map(({pid, state, activity}) => ({pid, state, activity})))",
   );
 const banner = () => evalJs('document.body.innerText.includes("This terminal was closed")');
+const openShell = () =>
+  evalJs(
+    "window.kairo.bootstrap().then((s) => window.kairo.createTerminal(s.activeWorkspaceId ?? s.workspaces[0].id))",
+  );
 const stopAll = () =>
   evalJs(
     "window.kairo.listTerminals().then((t) => Promise.all(t.map((x) => window.kairo.closeTerminal(x.id)))).then(() => true)",
@@ -74,11 +78,12 @@ c("launch", "--daemon");
 const root = json("status").root;
 try {
   const first = await until("a daemon", daemonPid);
+  await openShell();
   const running = await until("a running terminal", async () => {
     const list = await terminals();
     return list.find((t) => t.state === "running");
   });
-  check("the app started a daemon and its agent runs in it", alive(first) && !!running);
+  check("the app started a daemon and its terminal runs in it", alive(first) && !!running);
 
   // 1. The daemon dies under the app.
   process.kill(first, "SIGKILL");
@@ -86,19 +91,20 @@ try {
     const pid = await daemonPid();
     return pid && pid !== first ? pid : 0;
   });
-  const resumed = await until("the agent to run again", async () => {
+  const reopened = await until("the app to reconnect and open a terminal", async () => {
+    await openShell();
     const list = await terminals();
     return list.find((t) => t.state === "running" && t.pid !== running.pid);
   });
-  check("the app reconnects to a new daemon and the agent resumes", !!second && !!resumed);
+  check("the app reconnects to a new daemon and can open a terminal", !!second && !!reopened);
   await sleep(1000);
   check("no closed-terminal banner after the daemon died", !(await banner()));
   check("no renderer errors after the daemon died", json("errors").length === 0, c("errors"));
 
-  // 2. Quit with work running: the daemon and the agent stay.
+  // 2. Quit with work running: the daemon and the terminal stay.
   c("quit");
   await sleep(2500);
-  check("the daemon outlives a quit while an agent runs", (await daemonPid()) === second);
+  check("the daemon outlives a quit while a terminal runs", (await daemonPid()) === second);
 
   // 3. Reopen: the app attaches to the same daemon and the same terminal.
   c("relaunch");
@@ -107,7 +113,11 @@ try {
     return list.find((t) => t.state === "running");
   });
   check("reopening reattaches to the same daemon", (await daemonPid()) === second);
-  check("reopening finds the same running terminal", again.pid === resumed.pid, `pid ${again.pid}`);
+  check(
+    "reopening finds the same running terminal",
+    again.pid === reopened.pid,
+    `pid ${again.pid}`,
+  );
 
   // 4. A daemon from another build is not replaced while busy...
   const built = join(repo, "out/main/daemon.js");
@@ -154,8 +164,8 @@ try {
   // answering must not keep the app from quitting, and "Quit and stop agents" ends it anyway.
   c("relaunch");
   await until("the window", () => terminals());
-  c("start-session", "ticker");
-  const busy = await until("a running agent", async () =>
+  await openShell();
+  const busy = await until("a running terminal", async () =>
     (await terminals()).some((t) => t.state === "running") ? daemonPid() : 0,
   );
   const host = json("status").pid;

@@ -37,15 +37,7 @@ test("background workspace creation, default refs, failed setup retry, cancellat
   await writeFile(join(repo, ".env"), "secret");
   const store = await SqliteTerminalSessionStore.open(join(root, "state.sqlite")),
     git = new GitWorkspaces(join(root, "trees"));
-  const launches: string[] = [];
-  const lifecycle = new WorkspaceLifecycle(
-    store,
-    git,
-    () => {},
-    async (id) => {
-      launches.push(id);
-    },
-  );
+  const lifecycle = new WorkspaceLifecycle(store, git, () => {});
   try {
     await gitCommand(["branch", "custom"]);
     await gitCommand(["update-ref", "refs/remotes/origin/main", "HEAD"]);
@@ -68,19 +60,16 @@ test("background workspace creation, default refs, failed setup retry, cancellat
       project: repo,
       name: "Fix auth",
       selection: { kind: "worktree", branch: "" },
-      agentId: "codex",
     });
     const operation = store.operations()[0];
     assert.ok(operation.branch?.startsWith("kairo/fix-auth-"));
     await wait(() => store.operations()[0].phase === "failed");
-    assert.equal(launches.length, 0);
     assert.equal(await readFile(join(operation.directory, ".env"), "utf8"), "secret");
     const id = store.operations()[0].workspaceId!;
     await lifecycle.preferences(repo, { setupScript: "touch setup-proof", copyPaths: [".env"] });
     await lifecycle.retry(operation.id);
     await wait(() => store.operations()[0].phase === "ready");
     assert.equal(store.operations()[0].workspaceId, id);
-    await wait(() => launches.length === 1);
     assert.equal(await readFile(join(operation.directory, "setup-proof"), "utf8"), "");
     await lifecycle.preferences(repo, { setupScript: "echo waiting; sleep 60", copyPaths: [] });
     await lifecycle.create({
@@ -132,12 +121,7 @@ test("a task's worktree is ready when createForTask returns and belongs to its o
   await gitCommand(["add", "."]);
   await gitCommand(["-c", "user.name=F", "-c", "user.email=a@b.test", "commit", "-m", "base"]);
   const store = await SqliteTerminalSessionStore.open(join(root, "state.sqlite")),
-    lifecycle = new WorkspaceLifecycle(
-      store,
-      new GitWorkspaces(join(root, "trees")),
-      () => {},
-      async () => {},
-    );
+    lifecycle = new WorkspaceLifecycle(store, new GitWorkspaces(join(root, "trees")), () => {});
   try {
     const [a, b] = await Promise.all([
       lifecycle.createForTask({ project: repo, name: "Task A", parentChatId: "chat-1" }),

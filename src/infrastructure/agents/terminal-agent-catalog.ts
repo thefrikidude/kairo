@@ -1,5 +1,5 @@
 // Catalog metadata is adapted from third-party work; its license is in THIRD_PARTY_NOTICES.md. Snapshot: 10 October 2026.
-import type { TerminalAgentDefinition, NativeAgentSession } from "../../domain/terminal-agent.js";
+import type { TerminalAgentDefinition } from "../../domain/terminal-agent.js";
 
 export const terminalAgentCatalog: readonly TerminalAgentDefinition[] = [
   {
@@ -324,73 +324,8 @@ export const terminalAgentCatalog: readonly TerminalAgentDefinition[] = [
   },
 ];
 
-const resumeFlags: Record<string, readonly string[]> = {
-  claude: ["--resume"],
-  "claude-agent-teams": ["--resume"],
-  codebuddy: ["--resume"],
-  codex: ["resume"],
-  cursor: ["--resume"],
-  qoder: ["--resume"],
-  "qoder-cn": ["--resume"],
-  "qwen-code": ["--resume"],
-  gemini: ["--resume"],
-  antigravity: ["--conversation"],
-  opencode: ["--session"],
-  opencode2: ["--session"],
-  "mimo-code": ["--session"],
-  droid: ["--resume"],
-  grok: ["--resume"],
-  devin: ["--resume"],
-  omp: ["--resume"],
-  kimi: ["--session"],
-  muse: ["resume"],
-  zcode: ["--resume"],
-  dsh: ["--resume"],
-  jcode: ["--resume"],
-  kiro: ["--resume-id"],
-  pi: ["--session"],
-  "prime-agent": ["--resume"],
-  copilot: ["--resume="],
-};
-export function canResumeAgent(id: string): boolean {
-  return Object.hasOwn(resumeFlags, id);
-}
 export function agentDefinition(id: unknown): TerminalAgentDefinition {
   const agent = terminalAgentCatalog.find((agent) => agent.id === id);
-  if (!agent) throw new Error("Choose a supported terminal agent.");
+  if (!agent) throw new Error("Choose a supported agent.");
   return agent;
-}
-export function normalizeNativeSession(value: unknown): NativeAgentSession {
-  if (!value || typeof value !== "object") throw new Error("Invalid native agent session.");
-  const raw = value as Record<string, unknown>;
-  const safe = (value: unknown, max: number): value is string =>
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= max &&
-    !value.startsWith("-") &&
-    !/[\x00-\x1f\x7f]/.test(value);
-  if (!safe(raw.id, 512)) throw new Error("Invalid native agent session ID.");
-  if (raw.transcriptPath !== undefined && !safe(raw.transcriptPath, 4096))
-    throw new Error("Invalid native transcript path.");
-  return {
-    id: raw.id,
-    ...(typeof raw.transcriptPath === "string" ? { transcriptPath: raw.transcriptPath } : {}),
-  };
-}
-/** Exact native identifiers only: never use a global --last that might resume another task. */
-export function nativeResumeArgs(id: string, value: NativeAgentSession): string[] {
-  const session = normalizeNativeSession(value);
-  const flags = resumeFlags[id];
-  if (!flags) throw new Error("This agent does not support native session resume.");
-  if (["pi", "prime-agent"].includes(id) && !session.transcriptPath)
-    throw new Error("This agent needs its native transcript path to resume.");
-  const target = ["pi", "prime-agent"].includes(id) ? session.transcriptPath! : session.id;
-  return id === "copilot" ? [`--resume=${target}`] : [...flags, target];
-}
-
-/** Known CLI-native conversation pickers, without a global last-session shortcut. */
-export function nativePickerArgs(id: string): string[] | undefined {
-  if (id === "codex") return ["resume"];
-  if (id === "claude" || id === "claude-agent-teams") return ["--resume"];
-  return undefined;
 }

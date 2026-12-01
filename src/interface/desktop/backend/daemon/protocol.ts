@@ -7,7 +7,8 @@ import { join } from "node:path";
  */
 // 2: chats replace workspaces. A chat names its project in `projectPath` (no `repositoryPath` or
 // `chat` flag), and `session:new` takes a chat id instead of a folder.
-export const DAEMON_PROTOCOL_VERSION = 2;
+// 3: agent terminal sessions removed (`session:*` methods and session fields on bootstrap).
+export const DAEMON_PROTOCOL_VERSION = 3;
 
 /** Exit code of a daemon that found another one already running, so a supervisor does not retry. */
 export const EXIT_ALREADY_RUNNING = 75;

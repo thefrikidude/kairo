@@ -51,7 +51,6 @@ export function ChatDetailsPanel({
   onNewWorktree,
   onRunScript,
   onOpenChat,
-  onOpenSession,
 }: {
   workspace: TaskWorkspace;
   pending: boolean;
@@ -60,7 +59,6 @@ export function ChatDetailsPanel({
   onNewWorktree(projectPath: string): void;
   onRunScript(script: ProjectScript): Promise<void>;
   onOpenChat(chatId: string): void;
-  onOpenSession(sessionId: string): void;
 }): React.JSX.Element {
   const [details, setDetails] = useState<WorkspaceDetails>();
   const [prefs, setPrefs] = useState<ProjectPreferences>();
@@ -872,7 +870,7 @@ export function ChatDetailsPanel({
               {lineageOpen && (
                 <div className="mt-0.5 flex flex-col gap-0.5 pl-1">
                   {lineage.map((item) => {
-                    const clickable = Boolean(item.chatId || item.sessionId);
+                    const clickable = Boolean(item.chatId);
                     const dotClass =
                       item.status === "failed"
                         ? "bg-destructive"
@@ -890,7 +888,6 @@ export function ChatDetailsPanel({
                         disabled={!clickable}
                         onClick={() => {
                           if (item.chatId) onOpenChat(item.chatId);
-                          else if (item.sessionId) onOpenSession(item.sessionId);
                         }}
                         className={cn(
                           "flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs transition-colors",

@@ -51,7 +51,7 @@ function insertWorkspace(db: Database.Database, row: LegacyWorkspace): void {
 const backups = async (root: string) =>
   (await readdir(root)).filter((name) => name.includes(".backup-"));
 
-test("terminal migration deletes legacy chat data once and preserves workspace ownership and native sessions", async () => {
+test("legacy engine tables are dropped once while chat ownership and worktree metadata persist", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-terminal-store-"));
   const path = join(root, "sessions.sqlite");
   const legacy = new Database(path);
@@ -69,18 +69,9 @@ test("terminal migration deletes legacy chat data once and preserves workspace o
       branch: "task-a",
       baseCommit: "a".repeat(40),
     });
-    const session = store.create(workspace.id, "codex");
-    store.rename(session.id, "Fix the bug");
-    store.setNativeSession(session.id, { id: "native-123" });
-    store.setActiveSession(session.id);
-    store.markStarted(session.id, 1234567890000);
+    store.setActiveWorkspace(workspace.id);
     store.close();
     store = await SqliteTerminalSessionStore.open(path);
-    assert.equal(store.list().length, 1);
-    assert.equal(store.get(session.id)!.title, "Fix the bug");
-    assert.equal(store.get(session.id)!.lastStartedAt, 1234567890000);
-    assert.equal(store.get(session.id)!.nativeSession!.id, "native-123");
-    assert.equal(store.activeSessionId(), session.id);
     assert.equal(store.activeWorkspaceId(), workspace.id);
     assert.equal(store.workspace(workspace.id)!.managed, true);
     assert.equal(store.workspace(workspace.id)!.baseCommit, "a".repeat(40));
@@ -88,30 +79,22 @@ test("terminal migration deletes legacy chat data once and preserves workspace o
     assert.deepEqual(
       inspect
         .prepare(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sessions','messages','tasks')",
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sessions','messages','tasks','terminal_sessions')",
         )
         .all(),
       [],
     );
     inspect.close();
-    store.archive(session.id);
-    assert.equal(store.list().length, 0);
-    assert.equal(store.list(true).length, 1);
-    store.restore(session.id);
-    assert.equal(store.list().length, 1);
     store.markWorkspaceRemoved(workspace.id);
-    assert.throws(() => store.create(workspace.id, "codex"), /unavailable/);
-    assert.throws(() => store.restore(session.id), /unavailable/);
-    store.delete(session.id);
-    assert.equal(store.activeSessionId(), undefined);
     assert.equal(store.workspace(workspace.id)!.branch, "task-a");
+    assert.ok(store.workspace(workspace.id)!.removedAt);
   } finally {
     store.close();
     await rm(root, { recursive: true, force: true });
   }
 });
 
-test("workspace metadata migration is additive and preserves names, pins, tabs, archives and native identity on restart", async () => {
+test("workspace metadata migration is additive and preserves names, pins, tabs and archives on restart", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-workspace-migrate-"));
   const path = join(root, "state.sqlite");
   const legacy = new Database(path);
@@ -127,8 +110,12 @@ test("workspace metadata migration is additive and preserves names, pins, tabs, 
   try {
     assert.equal(store.workspace("workspace")?.name, "kairo/task");
     assert.equal(store.workspace("workspace")?.projectPath, "/project");
-    store.setActiveSession("session");
-    store.updateWorkspace("workspace", { name: "Task name", pinned: true, archivedAt: 456 });
+    store.updateWorkspace("workspace", {
+      name: "Task name",
+      pinned: true,
+      archivedAt: 456,
+      lastTab: "terminal:t1",
+    });
     store.savePreferences({
       repositoryPath: "/project",
       setupScript: "pnpm install",
@@ -137,11 +124,9 @@ test("workspace metadata migration is additive and preserves names, pins, tabs, 
     });
     store.close();
     store = await SqliteTerminalSessionStore.open(path);
-    assert.equal(store.get("session")?.nativeSession?.id, "native-proof");
-    assert.equal(store.get("session")?.archivedAt, undefined);
     assert.equal(store.workspace("workspace")?.baseCommit, "base-proof");
     assert.equal(store.workspace("workspace")?.name, "Task name");
-    assert.equal(store.workspace("workspace")?.lastTab, "session:session");
+    assert.equal(store.workspace("workspace")?.lastTab, "terminal:t1");
     assert.equal(store.workspace("workspace")?.pinned, true);
     assert.equal(store.workspace("workspace")?.archivedAt, 456);
     assert.equal(store.preferences("/project").setupScript, "pnpm install");
@@ -153,7 +138,7 @@ test("workspace metadata migration is additive and preserves names, pins, tabs, 
   }
 });
 
-test("numbered migration adds transport and chat history, and finds chats made before the flag by their folder", async () => {
+test("numbered migration finds chats made before the flag by their folder and drops terminal_sessions", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-chat-migrate-"));
   const path = join(root, "state.sqlite");
   const legacy = new Database(path);
@@ -168,8 +153,6 @@ test("numbered migration adds transport and chat history, and finds chats made b
   legacy.close();
   let store = await SqliteTerminalSessionStore.open(path);
   try {
-    assert.equal(store.get("session")?.transport, "pty");
-    assert.equal(store.get("session")?.delegatedFrom, undefined);
     // Chats made before the flag are recognised by where they live: they have no project.
     assert.equal(store.workspace("chat-1")?.projectPath, undefined);
     assert.equal(store.workspace("project-1")?.projectPath, "/project");
@@ -780,14 +763,6 @@ test("workspaces become chats in their projects, keeping history, terminals and 
     assert.equal(byId.get("child")?.parentChatId, "worktree");
     assert.ok([...byId.values()].every((chat) => chat.hostId === "local"));
     assert.deepEqual(
-      store.list().map((session) => [session.id, session.workspaceId, session.nativeSession?.id]),
-      [
-        ["s1", "checkout", "native-1"],
-        ["s2", "worktree", "native-2"],
-        ["s3", "terminals", undefined],
-      ].sort(),
-    );
-    assert.deepEqual(
       store.chatThread("chat").events.map((event) => event.text),
       ["hello", "hi"],
     );
@@ -821,14 +796,79 @@ test("workspaces become chats in their projects, keeping history, terminals and 
     check(store);
     assert.equal((await backups(root)).length, 1);
     const inspect = new Database(path, { readonly: true });
-    assert.equal(inspect.pragma("user_version", { simple: true }), 13);
+    assert.equal(inspect.pragma("user_version", { simple: true }), 14);
     assert.deepEqual(
       inspect
         .prepare(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('task_workspaces','remote_workspaces','registered_projects','workspace_projects','workspace_operations')",
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('task_workspaces','remote_workspaces','registered_projects','workspace_projects','workspace_operations','terminal_sessions')",
         )
         .all(),
       [],
+    );
+    inspect.close();
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("version 13 database migrates to version 14 by dropping terminal_sessions and session state while keeping chats", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kairo-v13-migrate-"));
+  const path = join(root, "sessions.sqlite");
+  // Build a fresh v14 database, then recreate the v13 artifacts and step user_version back to 13.
+  let store = await SqliteTerminalSessionStore.open(path);
+  const first = store.addChat({
+    directory: "/repo",
+    projectPath: "/repo",
+    kind: "checkout",
+    managed: false,
+    name: "First chat",
+  });
+  const second = store.addChat({
+    directory: "/repo",
+    projectPath: "/repo",
+    kind: "checkout",
+    managed: false,
+    name: "Second chat",
+  });
+  store.appendChat(first.id, [{ kind: "user", text: "keep history" }], "claude");
+  store.updateWorkspace(first.id, { lastTab: "session:old-agent" });
+  store.updateWorkspace(second.id, { lastTab: "terminal:shell-1" });
+  store.setActiveWorkspace(first.id);
+  store.close();
+
+  const v13 = new Database(path);
+  v13.exec(`
+    CREATE TABLE terminal_sessions(
+      id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, agent_id TEXT NOT NULL,
+      title TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    );
+    INSERT INTO terminal_sessions VALUES ('old-agent', '${first.id}', 'codex', 'Codex', 1, 1);
+    INSERT INTO desktop_state(key, value) VALUES ('active_session', 'old-agent');
+  `);
+  v13.pragma("user_version = 13");
+  v13.close();
+
+  store = await SqliteTerminalSessionStore.open(path);
+  try {
+    const saved = await backups(root);
+    assert.equal(saved.length, 1);
+    assert.match(saved[0]!, /^sessions\.sqlite\.backup-v13-/);
+    assert.equal(store.activeWorkspaceId(), first.id);
+    assert.equal(store.workspace(first.id)?.lastTab, undefined);
+    assert.equal(store.workspace(second.id)?.lastTab, "terminal:shell-1");
+    assert.equal(store.chatThread(first.id).events[0]?.text, "keep history");
+    const inspect = new Database(path, { readonly: true });
+    assert.equal(inspect.pragma("user_version", { simple: true }), 14);
+    assert.deepEqual(
+      inspect
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='terminal_sessions'")
+        .all(),
+      [],
+    );
+    assert.equal(
+      inspect.prepare("SELECT value FROM desktop_state WHERE key='active_session'").get(),
+      undefined,
     );
     inspect.close();
   } finally {

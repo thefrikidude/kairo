@@ -1,10 +1,5 @@
 import { endsUnanswered, INTERRUPTED_NOTICE } from "../../../infrastructure/acp/interrupted.js";
 import { homedir, hostname } from "node:os";
-import {
-  NativeSessionReader,
-  freshNativeCandidates,
-  type NativeSessionLookup,
-} from "../../../infrastructure/agents/native-session-reader.js";
 import { WorkspaceLifecycle } from "./workspace-lifecycle.js";
 import { UsageService } from "../../../infrastructure/usage/usage-service.js";
 import { readCodexUsage } from "../../../infrastructure/usage/codex-usage.js";
@@ -27,9 +22,6 @@ import { WorkspaceTerminals } from "../../../infrastructure/terminal/workspace-t
 import {
   agentDefinition,
   terminalAgentCatalog,
-  normalizeNativeSession,
-  canResumeAgent,
-  nativePickerArgs,
 } from "../../../infrastructure/agents/terminal-agent-catalog.js";
 import { WorkspaceFiles } from "../../../infrastructure/tools/workspace-files.js";
 import {
@@ -37,12 +29,7 @@ import {
   changedFileReview,
   type ReviewScope,
 } from "../../../infrastructure/tools/workspace-review.js";
-import type { WorkspaceTerminal } from "../../../domain/workspace-terminal.js";
-import type {
-  TerminalSession,
-  TerminalAgentInfo,
-  SessionStartMode,
-} from "../../../domain/terminal-agent.js";
+import type { TerminalAgentInfo } from "../../../domain/terminal-agent.js";
 import type { AgentStatus, ChatEvent } from "../../../domain/chat.js";
 import { AcpChats, acpCommand } from "../../../infrastructure/acp/acp-chats.js";
 import { Orchestrator } from "../../../infrastructure/orchestrator/orchestrator.js";
@@ -50,7 +37,6 @@ import type { TerminalDesktopBootstrap } from "../shared/terminal-api.js";
 
 export type TerminalDesktopRequest = { id: number; method: string; args: unknown[] };
 type Emitter = (event: string, payload: unknown) => void;
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const overlaps = (a: string, b: string) => {
   const contains = (parent: string, child: string) => {
     const path = relative(parent, child);
@@ -75,40 +61,29 @@ function chatEvent(value: unknown): Omit<ChatEvent, "id" | "createdAt"> {
 const chatAgent = (value: unknown) =>
   typeof value === "string" && value.length <= 200 ? value : undefined;
 
-/** CLI terminals replace task/chat protocols. Git/file ownership remains workspace scoped. */
+/** Owns chats, ACP agents, plain shells, and workspace Git/file operations. */
 export async function createTerminalDesktopRuntime(
   emitEvent: Emitter,
   options: {
     store?: SqliteTerminalSessionStore;
-    agents?: Pick<TerminalAgentDiscovery, "refresh" | "launch"> & {
+    agents?: Pick<TerminalAgentDiscovery, "refresh"> & {
       path?(): Promise<string>;
       locate?(command: string): Promise<string | undefined>;
     };
     chats?: AcpChats;
     worktrees?: GitWorkspaces;
     terminals?: WorkspaceTerminals;
-    nativeReader?: NativeSessionReader;
     /** Look up what each installed chat agent offers (models, effort, modes) in the background. */
     probe?: boolean;
   } = {},
 ) {
   const store = options.store ?? (await SqliteTerminalSessionStore.open());
   const agents = options.agents ?? new TerminalAgentDiscovery();
-  const nativeReader = options.nativeReader ?? new NativeSessionReader();
-  const captures = new Map<
-    string,
-    { lookup: NativeSessionLookup; baseline: Map<string, number> }
-  >();
-  const sessionNotices: Record<string, string> = {};
-  let capturePromise: Promise<void> | undefined;
-  let nativeTimer: ReturnType<typeof setTimeout> | undefined;
   const git = options.worktrees ?? new GitWorkspaces();
   const gitActions = new GitActions();
   let closed = false;
   let closePromise: Promise<void> | undefined;
   let catalog: TerminalAgentInfo[] = [];
-  const sessionErrors: Record<string, string> = {};
-  const starts = new Map<string, Promise<void>>();
   const removing = new Set<string>();
   const mutations = new Set<Promise<unknown>>();
   const pendingTerminalCreates = new Map<string, number>();
@@ -243,19 +218,7 @@ export async function createTerminalDesktopRuntime(
   }
   const terminals = options.terminals ?? new WorkspaceTerminals(emit);
   const archiving = new Set<string>();
-  const lifecycle = new WorkspaceLifecycle(
-    store,
-    git,
-    () => emit("sessions:changed", undefined),
-    async (workspaceId, agentId) => {
-      if (closed) return;
-      const current = store.create(workspaceId, agentId);
-      store.updateWorkspace(workspaceId, { lastTab: `session:${current.id}` });
-      await start(current.id, "fresh");
-      if (store.activeWorkspaceId() === workspaceId) store.setActiveSession(current.id);
-      emit("sessions:changed", undefined);
-    },
-  );
+  const lifecycle = new WorkspaceLifecycle(store, git, () => emit("sessions:changed", undefined));
   /** A chat's saved history with what its agent is offering and doing now. */
   function chatView(id: string) {
     const thread = store.chatThread(id);
@@ -283,12 +246,6 @@ export async function createTerminalDesktopRuntime(
       store.updateWorkspace(id, { unavailable: true });
     }
   }
-  function session(id: unknown): TerminalSession {
-    if (typeof id !== "string") throw new Error("Choose an agent session.");
-    const value = store.get(id);
-    if (!value) throw new Error("Session not found.");
-    return value;
-  }
   function workspace(id: unknown) {
     if (typeof id !== "string") throw new Error("Choose a chat.");
     const value = store.workspace(id);
@@ -296,10 +253,6 @@ export async function createTerminalDesktopRuntime(
     if (archiving.has(value.id)) throw new Error("This chat is being archived.");
     if (removing.has(value.id)) throw new Error("This chat is being removed.");
     return value;
-  }
-  function associatedWorkspace(id: unknown) {
-    if (typeof id !== "string") throw new Error("Choose a chat or session.");
-    return workspace(store.get(id)?.workspaceId ?? id);
   }
   /** A chat with no project gets a private folder here. */
   const chatsRoot = () => {
@@ -313,28 +266,13 @@ export async function createTerminalDesktopRuntime(
   };
 
   function snapshot(navigationOnly = false): TerminalDesktopBootstrap {
-    const active = store.activeSessionId();
-    const activeSessionId =
-      active &&
-      store.get(active)?.archivedAt === undefined &&
-      store.get(active) &&
-      !store.workspace(store.get(active)!.workspaceId)?.archivedAt
-        ? active
-        : undefined;
     return {
       agents: catalog,
-      sessions: store.list(),
-      archivedSessions: navigationOnly ? [] : store.list(true),
       workspaces: store.workspaces(true),
       projects: store.projects(),
       chatsRoot: chatsRoot(),
       terminals: terminals.list(),
-      activeSessionId,
-      activeWorkspaceId: activeSessionId
-        ? store.get(activeSessionId)!.workspaceId
-        : store.activeWorkspaceId(),
-      sessionErrors: { ...sessionErrors },
-      sessionNotices: { ...sessionNotices },
+      activeWorkspaceId: store.activeWorkspaceId(),
       orchestratorEnabled: orchestrator.isEnabled(),
       operations: store.operations().map((operation) => {
         if (!navigationOnly) return operation;
@@ -342,185 +280,6 @@ export async function createTerminalDesktopRuntime(
         return summary;
       }),
     };
-  }
-  async function captureNative(runningOnly = false): Promise<void> {
-    if (capturePromise) return capturePromise;
-    const pending = (async () => {
-      const running = new Set(
-        terminals
-          .list()
-          .filter((terminal) => terminal.state === "running")
-          .map((terminal) => terminal.sessionId),
-      );
-      const reads = new Map<string, ReturnType<NativeSessionReader["list"]>>();
-      for (const [id, entry] of captures) {
-        if (runningOnly && !running.has(id)) continue;
-        const key = JSON.stringify(entry.lookup);
-        let read = reads.get(key);
-        if (!read) {
-          read = nativeReader.list(entry.lookup);
-          reads.set(key, read);
-        }
-        const records = await read;
-        if (captures.get(id) !== entry || !store.get(id)) continue;
-        const candidates = freshNativeCandidates(
-          records,
-          entry.baseline,
-          entry.lookup.includeExisting,
-        );
-        if (candidates.length > 1) {
-          const notice =
-            "More than one native conversation changed in this chat. Save an exact Resume ID before reopening.";
-          if (sessionNotices[id] !== notice) {
-            store.clearNativeSession(id);
-            sessionNotices[id] = notice;
-            emit("sessions:changed", undefined);
-          }
-          continue;
-        }
-        const candidate = candidates[0];
-        if (!candidate) continue;
-        const previous = store.get(id)!.nativeSession;
-        if (previous?.id !== candidate.id || previous.transcriptPath !== candidate.transcriptPath) {
-          store.setNativeSession(id, candidate);
-          sessionNotices[id] = "Native conversation saved. Reopening resumes this exact session.";
-          emit("sessions:changed", undefined);
-        }
-        entry.baseline.set(candidate.id, candidate.updatedAt);
-      }
-    })();
-    capturePromise = pending;
-    try {
-      await pending;
-    } finally {
-      if (capturePromise === pending) capturePromise = undefined;
-    }
-  }
-  async function start(id: string, mode: SessionStartMode = "auto"): Promise<void> {
-    const pending = starts.get(id);
-    if (pending) return pending;
-    const launching = (async () => {
-      let current = session(id);
-      if (current.archivedAt) throw new Error("Restore this session before opening its terminal.");
-      const target = workspace(current.workspaceId);
-      if (
-        target.archivedAt ||
-        target.unavailable ||
-        (lifecycle.busy(target.id) &&
-          store.operations().some((op) => op.workspaceId === target.id && op.phase !== "ready"))
-      )
-        throw new Error("Restore this chat or finish preparation before starting an agent.");
-      const existing = terminals.list().find((terminal) => terminal.sessionId === id);
-      if (existing?.state === "running") return;
-      if (existing) {
-        await captureNative();
-        await terminals.closeTerminal(existing.id);
-        await captureNative();
-        current = session(id);
-      }
-      await git.executionRoot(target.directory);
-      try {
-        const recovering = mode !== "fresh" && !!current.lastStartedAt;
-        const picker =
-          mode === "picker" ||
-          (recovering && !current.nativeSession && !!nativePickerArgs(current.agentId));
-        if (mode === "picker" && !nativePickerArgs(current.agentId))
-          throw new Error("Save this agent's exact native session ID to resume it.");
-        if (recovering && !current.nativeSession && canResumeAgent(current.agentId) && !picker)
-          throw new Error(
-            "This agent supports resume, but its native session ID is missing. Save a Resume ID, or choose Start fresh.",
-          );
-        const launch = await agents.launch(
-          current.agentId,
-          current.id,
-          mode === "fresh" || picker ? undefined : current.nativeSession,
-          picker,
-          target.directory,
-        );
-        const since = Date.now();
-        const lookup: NativeSessionLookup = {
-          agentId: current.agentId,
-          directory: target.directory,
-          since,
-          includeExisting: picker,
-          env: launch.env,
-        };
-        const sharedNativeWorkspace = [
-          ...new Set([
-            ...terminals
-              .list()
-              .filter((terminal) => terminal.state === "running")
-              .map((terminal) => terminal.sessionId)
-              .filter((value): value is string => !!value),
-            ...starts.keys(),
-          ]),
-        ].some((otherId) => {
-          const other = store.get(otherId);
-          return (
-            otherId !== id &&
-            other?.agentId === current.agentId &&
-            store.workspace(other.workspaceId)?.directory === target.directory
-          );
-        });
-        if (sharedNativeWorkspace) {
-          // Cwd metadata cannot identify which of two concurrent CLIs owns a new conversation.
-          // Preserve IDs already captured before sharing began, and do not guess new ones.
-          for (const [otherId, capture] of captures)
-            if (
-              capture.lookup.agentId === current.agentId &&
-              capture.lookup.directory === target.directory
-            )
-              captures.delete(otherId);
-        }
-        if (!sharedNativeWorkspace && nativeReader.supports(current.agentId)) {
-          const baseline = new Map(
-            (await nativeReader.list(lookup)).map((entry) => [entry.id, entry.updatedAt]),
-          );
-          captures.set(id, { lookup, baseline });
-        }
-        if (closed) throw new Error("Kairo is shutting down.");
-        await terminals.createAgent(target.id, target.directory, launch);
-        if (mode === "fresh" || picker) store.clearNativeSession(id);
-        store.markStarted(id, since);
-        sessionNotices[id] =
-          sharedNativeWorkspace && !current.nativeSession
-            ? "Shared workspace: use the CLI’s conversation picker to recover this conversation; automatic identity capture is unavailable while matching agents share a directory."
-            : picker
-              ? "Choose a conversation in the agent's native resume picker."
-              : current.nativeSession && mode !== "fresh"
-                ? "Resumed the saved native conversation."
-                : !canResumeAgent(current.agentId)
-                  ? "This agent starts a fresh conversation each time. Its workspace remains saved."
-                  : nativeReader.supports(current.agentId)
-                    ? "Waiting for the CLI to save its native session identity…"
-                    : "Save the agent's native Resume ID before restarting to continue this conversation.";
-        if (closed) throw new Error("Kairo is shutting down.");
-        delete sessionErrors[id];
-      } catch (error) {
-        captures.delete(id);
-        sessionErrors[id] = errorText(error);
-        throw error;
-      }
-    })();
-    starts.set(id, launching);
-    try {
-      await launching;
-    } finally {
-      if (starts.get(id) === launching) starts.delete(id);
-    }
-  }
-  async function stop(id: string): Promise<void> {
-    await captureNative();
-    const pending = starts.get(id);
-    if (pending) await pending.catch(() => {});
-    for (const terminal of terminals.list().filter((terminal) => terminal.sessionId === id))
-      await terminals.closeTerminal(terminal.id);
-    await captureNative();
-    captures.delete(id);
-  }
-  function requireStopped(id: string): void {
-    if (starts.has(id) || terminals.list().some((terminal) => terminal.sessionId === id))
-      throw new Error("Stop this session's terminal before archiving or deleting it.");
   }
   const ready = (async () => {
     // Nothing can be answering yet, so a chat whose last message got no outcome was cut off by
@@ -540,34 +299,6 @@ export async function createTerminalDesktopRuntime(
         }
       }),
     );
-    if (!closed) {
-      let delay = 1500;
-      const poll = async () => {
-        if (closed) return;
-        if (captures.size) {
-          const before = JSON.stringify([...captures.values()].map((entry) => [...entry.baseline]));
-          await captureNative(true).catch(() => {});
-          const after = JSON.stringify([...captures.values()].map((entry) => [...entry.baseline]));
-          delay = before === after ? Math.min(5000, delay + 500) : 1500;
-        } else delay = 5000;
-        if (!closed) {
-          nativeTimer = setTimeout(poll, delay);
-          nativeTimer.unref();
-        }
-      };
-      nativeTimer = setTimeout(poll, delay);
-      nativeTimer.unref();
-    }
-    const active = store.activeSessionId();
-    if (
-      active &&
-      store.get(active) &&
-      !store.get(active)!.archivedAt &&
-      !store.workspace(store.get(active)!.workspaceId)?.archivedAt
-    )
-      await start(active).catch((error) => {
-        sessionErrors[active] = errorText(error);
-      });
   })();
   // Each chat agent's models and settings are read once in the background, and again when they are
   // a day old, so the pickers are there the moment a chat opens instead of after the agent starts.
@@ -599,18 +330,14 @@ export async function createTerminalDesktopRuntime(
     chats.close();
     orchestrator.close();
     terminals.beginClose();
-    if (nativeTimer) clearTimeout(nativeTimer);
     closePromise = (async () => {
       await ready.catch(() => {});
       await lifecycle.close();
-      await Promise.allSettled([...mutations, ...starts.values()]);
+      await Promise.allSettled([...mutations]);
       await lifecycle.close();
       try {
-        await captureNative();
         await terminals.close();
-        await captureNative();
       } finally {
-        captures.clear();
         store.close();
       }
     })();
@@ -621,16 +348,12 @@ export async function createTerminalDesktopRuntime(
     switch (request.method) {
       case "bootstrap":
         return snapshot(first === true);
-      case "sessions:archived":
-        return store.list(true);
       case "workspace:operation": {
         if (typeof first !== "string") throw new Error("Choose a preparation operation.");
         const operation = store.operations().find((operation) => operation.id === first);
         if (!operation) throw new Error("Preparation not found.");
         return operation;
       }
-      case "agents:homepage":
-        return agentDefinition(first).homepage;
       case "agents:refresh":
         catalog = await agents.refresh();
         return catalog;
@@ -641,14 +364,6 @@ export async function createTerminalDesktopRuntime(
         return snapshot();
       }
       case "chat:create": {
-        // JSON transport turns an omitted agent into null.
-        if (first != null && typeof first !== "string")
-          throw new Error("Choose an installed agent.");
-        if (first) {
-          agentDefinition(first);
-          if (!(await agents.refresh()).find((agent) => agent.id === first)?.installed)
-            throw new Error("Install this agent, then refresh the agent list.");
-        }
         const root = chatsRoot();
         await mkdir(root, { recursive: true, mode: 0o700 });
         const resolvedRoot = await realpath(root);
@@ -660,17 +375,11 @@ export async function createTerminalDesktopRuntime(
           managed: false,
           name: "New chat",
         });
-        store.setActiveSession(undefined);
         store.setActiveWorkspace(target.id);
-        if (first) {
-          const current = store.create(target.id, first);
-          store.setActiveSession(current.id);
-          await start(current.id, "fresh");
-        }
         return snapshot();
       }
       case "workspace:delete": {
-        // Deleting always archives first so terminals and agent sessions stop cleanly.
+        // Deleting always archives first so terminals stop cleanly.
         const target = workspace(first);
         if (!target.archivedAt)
           await handle({ ...request, method: "workspace:archive", args: [target.id] });
@@ -690,10 +399,6 @@ export async function createTerminalDesktopRuntime(
             await rm(target.directory, { recursive: true, force: true });
           store.markWorkspaceRemoved(target.id);
         }
-        for (const current of [...store.list(), ...store.list(true)].filter(
-          (item) => item.workspaceId === target.id,
-        ))
-          store.delete(current.id);
         chats.closeChat(target.id);
         store.deleteChat(target.id);
         return snapshot();
@@ -717,22 +422,11 @@ export async function createTerminalDesktopRuntime(
         );
         mutations.add(refreshing);
         void refreshing.finally(() => mutations.delete(refreshing)).catch(() => {});
-        store.setActiveSession(undefined);
         store.setActiveWorkspace(target.id);
-        if (target.lastTab?.startsWith("session:")) {
-          const saved = store.get(target.lastTab.slice(8));
-          if (saved && saved.workspaceId === target.id && !saved.archivedAt)
-            store.setActiveSession(saved.id);
-        }
         return snapshot();
       }
       case "workspace:create": {
         const input = first as WorkspaceCreation;
-        if (input?.agentId) {
-          agentDefinition(input.agentId);
-          if (!(await agents.refresh()).find((agent) => agent.id === input.agentId)?.installed)
-            throw new Error("Install the selected agent first.");
-        }
         await lifecycle.create(input);
         return snapshot();
       }
@@ -761,18 +455,13 @@ export async function createTerminalDesktopRuntime(
         if (
           typeof second !== "string" ||
           !(
-            (second.startsWith("session:") &&
-              store.get(second.slice(8))?.workspaceId === target.id) ||
-            (second.startsWith("terminal:") &&
-              terminals.list(target.id).some((t) => t.id === second.slice(9)))
+            second.startsWith("terminal:") &&
+            terminals.list(target.id).some((t) => t.id === second.slice(9))
           )
         )
           throw new Error("Choose a tab belonging to this chat.");
         store.updateWorkspace(target.id, { lastTab: second });
-        if (second.startsWith("terminal:")) {
-          store.setActiveSession(undefined);
-          store.setActiveWorkspace(target.id);
-        }
+        store.setActiveWorkspace(target.id);
         emit("sessions:changed", undefined);
         return;
       }
@@ -782,19 +471,12 @@ export async function createTerminalDesktopRuntime(
           throw new Error("Cancel or finish preparation before archiving.");
         archiving.add(target.id);
         try {
-          for (const current of [...store.list(), ...store.list(true)].filter(
-            (s) => s.workspaceId === target.id,
-          ))
-            await stop(current.id);
           while (pendingTerminalCreates.get(target.id))
             await new Promise((done) => setTimeout(done, 10));
           for (const terminal of terminals.list(target.id))
             await terminals.closeTerminal(terminal.id);
           store.updateWorkspace(target.id, { archivedAt: Date.now() });
-          if (store.activeWorkspaceId() === target.id) {
-            store.setActiveSession(undefined);
-            store.setActiveWorkspace(undefined);
-          }
+          if (store.activeWorkspaceId() === target.id) store.setActiveWorkspace(undefined);
         } finally {
           archiving.delete(target.id);
         }
@@ -812,86 +494,17 @@ export async function createTerminalDesktopRuntime(
         if (typeof first !== "string") throw new Error("Choose a preparation.");
         await lifecycle.retry(first);
         return snapshot();
-      case "session:new": {
-        // An agent terminal opens as a new tab of a chat, in that chat's folder.
-        agentDefinition(first);
-        if (typeof first !== "string" || typeof second !== "string")
-          throw new Error("Choose an installed agent and a chat.");
-        if (!(await agents.refresh()).find((agent) => agent.id === first)?.installed)
-          throw new Error("Install this agent, then refresh the agent list.");
-        const target = workspace(second);
-        if (target.archivedAt || target.unavailable || lifecycle.busy(target.id))
-          throw new Error(
-            "Restore an available chat and finish preparation before adding an agent.",
-          );
-        const current = store.create(target.id, first);
-        store.setActiveSession(current.id);
-        await start(current.id, "fresh");
-        return snapshot();
-      }
-      case "session:open":
-      case "session:start": {
-        const current = session(first);
-        if (workspace(current.workspaceId).archivedAt) throw new Error("Restore this chat first.");
-        store.setActiveSession(current.id);
-        const mode: SessionStartMode = second === "fresh" || second === "picker" ? second : "auto";
-        await start(current.id, mode);
-        return snapshot();
-      }
-      case "session:stop": {
-        const current = session(first);
-        await stop(current.id);
-        return snapshot();
-      }
-      case "session:native": {
-        const current = session(first);
-        requireStopped(current.id);
-        store.setNativeSession(current.id, normalizeNativeSession(second));
-        return snapshot();
-      }
-      case "session:rename": {
-        const current = session(first);
-        store.rename(current.id, second);
-        return snapshot();
-      }
-      case "session:archive": {
-        const current = session(first);
-        await stop(current.id);
-        requireStopped(current.id);
-        store.archive(current.id);
-        if (store.activeSessionId() === current.id) store.setActiveSession(undefined);
-        return snapshot();
-      }
-      case "session:restore": {
-        store.restore(session(first).id);
-        return snapshot();
-      }
-      case "session:delete": {
-        const current = session(first);
-        requireStopped(current.id);
-        store.delete(current.id);
-        delete sessionErrors[current.id];
-        return snapshot();
-      }
-      case "sessions:delete-archived": {
-        for (const current of store.list(true)) requireStopped(current.id);
-        for (const current of store.list(true)) store.delete(current.id);
-        return snapshot();
-      }
       case "worktrees:list": {
         if (typeof first !== "string") throw new Error("Choose a project.");
         return git.list(first);
       }
       case "worktrees:remove": {
         const target = workspace(first);
-        if (!target.archivedAt && store.list().some((current) => current.workspaceId === target.id))
-          throw new Error("Archive associated sessions before removing this worktree.");
         if (lifecycle.busy(target.id)) throw new Error("Cancel or finish preparation first.");
         removing.add(target.id);
         try {
           if (
             pendingTerminalCreates.get(target.id) ||
-            [...starts.keys()].some((id) => store.get(id)?.workspaceId === target.id) ||
             terminals.hasProcesses(target.directory, overlaps)
           )
             throw new Error("Close this chat's terminals before removing its worktree.");
@@ -1118,26 +731,24 @@ export async function createTerminalDesktopRuntime(
         await terminals.closeTerminal(first);
         return;
       case "workspace:directory":
-        return (await WorkspaceFiles.create(associatedWorkspace(first).directory)).directory(
-          second,
-        );
+        return (await WorkspaceFiles.create(workspace(first).directory)).directory(second);
       case "workspace:snapshot":
-        return (await WorkspaceFiles.create(associatedWorkspace(first).directory)).snapshot(second);
+        return (await WorkspaceFiles.create(workspace(first).directory)).snapshot(second);
       case "workspace:search":
-        return (await WorkspaceFiles.create(associatedWorkspace(first).directory)).search(second);
+        return (await WorkspaceFiles.create(workspace(first).directory)).search(second);
       case "workspace:review": {
-        const target = associatedWorkspace(first);
+        const target = workspace(first);
         const scope = second === "task" ? "task" : "working";
         return workspaceReview(target.directory, scope, target.baseCommit);
       }
       case "workspace:diff": {
-        const target = associatedWorkspace(first);
+        const target = workspace(first);
         if (typeof second !== "string") throw new Error("Choose a changed file.");
         const scope: ReviewScope = third === "task" ? "task" : "working";
         return changedFileReview(target.directory, second, scope, target.baseCommit);
       }
       case "workspace:details": {
-        const target = associatedWorkspace(first);
+        const target = workspace(first);
         const summary = await gitSummary(target.directory, target.baseCommit);
         const hostName = hostname().replace(/\.local$/, "") || "local";
         const lineage: ChatLineageItem[] = [];
@@ -1164,35 +775,6 @@ export async function createTerminalDesktopRuntime(
             chatId: task.childChatId,
             createdAt: task.createdAt,
             ...(task.finishedAt ? { finishedAt: task.finishedAt } : {}),
-          });
-        }
-        const liveTerminals = terminals.list(target.id);
-        for (const item of [...store.list(), ...store.list(true)].filter(
-          (session) => session.workspaceId === target.id,
-        )) {
-          const term = liveTerminals.find((t) => t.sessionId === item.id);
-          const status: ChatLineageItem["status"] =
-            term?.state === "running"
-              ? term.activity === "waiting"
-                ? "waiting"
-                : term.activity === "working"
-                  ? "running"
-                  : "idle"
-              : term?.state === "exited" && term.exitCode
-                ? "failed"
-                : sessionErrors[item.id]
-                  ? "failed"
-                  : item.archivedAt
-                    ? "completed"
-                    : "idle";
-          lineage.push({
-            id: `session:${item.id}`,
-            kind: "session",
-            title: item.title,
-            agentId: item.agentId,
-            status,
-            sessionId: item.id,
-            createdAt: item.createdAt,
           });
         }
         const chatSummary = store.chatSummaries().find((entry) => entry.workspaceId === target.id);
@@ -1229,7 +811,7 @@ export async function createTerminalDesktopRuntime(
         return details;
       }
       case "workspace:switch-branch": {
-        const target = associatedWorkspace(first);
+        const target = workspace(first);
         if (typeof second !== "string") throw new Error("Choose a branch.");
         const targetRoot = await git.executionRoot(target.directory);
         // Switching branches mutates the working tree for every chat sharing this folder, so
@@ -1272,7 +854,7 @@ export async function createTerminalDesktopRuntime(
         return snapshot();
       }
       case "workspace:commit": {
-        const target = associatedWorkspace(first);
+        const target = workspace(first);
         if (typeof second !== "string") throw new Error("Enter a commit message.");
         const result = await gitActions.commit(target.directory, second);
         await refreshWorkspace(target.id);
@@ -1280,11 +862,11 @@ export async function createTerminalDesktopRuntime(
         return result;
       }
       case "workspace:push": {
-        const target = associatedWorkspace(first);
+        const target = workspace(first);
         return gitActions.push(target.directory);
       }
       case "workspace:create-pr": {
-        const target = associatedWorkspace(first);
+        const target = workspace(first);
         const input =
           second && typeof second === "object"
             ? (second as { title?: string; body?: string; draft?: boolean })
@@ -1292,7 +874,7 @@ export async function createTerminalDesktopRuntime(
         return gitActions.createPullRequest(target.directory, input);
       }
       case "workspace:cursor-path": {
-        const target = associatedWorkspace(first);
+        const target = workspace(first);
         if (second === undefined || second === "") return realpath(target.directory);
         if (typeof second !== "string") throw new Error("Choose a file.");
         await (await WorkspaceFiles.create(target.directory)).snapshot(second);

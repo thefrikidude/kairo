@@ -1,7 +1,3 @@
-import {
-  NativeSessionReader,
-  type NativeSessionRecord,
-} from "../../../infrastructure/agents/native-session-reader.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -14,49 +10,48 @@ import { SqliteTerminalSessionStore } from "../../../infrastructure/persistence/
 import { GitWorkspaces } from "../../../infrastructure/repository/git-workspaces.js";
 import { terminalAgentCatalog } from "../../../infrastructure/agents/terminal-agent-catalog.js";
 import { terminalProcesses } from "../../../infrastructure/terminal/terminal-processes.js";
-import type { TerminalLaunch, NativeAgentSession } from "../../../domain/terminal-agent.js";
 import type {
   ProjectPreferences,
+  TaskWorkspace,
   TerminalDesktopBootstrap,
-  TerminalSession,
   TerminalSnapshot,
   WorkspaceDetails,
   WorkspaceReview,
   WorkspaceSelection,
+  WorkspaceTerminal,
 } from "../shared/terminal-api.js";
 
 const run = promisify(execFile);
 async function until(predicate: () => boolean | Promise<boolean>) {
   const end = Date.now() + 5000;
   while (!(await predicate())) {
-    if (Date.now() > end) throw new Error("Timed out waiting for agent fixture.");
+    if (Date.now() > end) throw new Error("Timed out waiting for terminal fixture.");
     await new Promise((done) => setTimeout(done, 20));
   }
 }
 
 type Request = (method: string, ...args: unknown[]) => Promise<unknown>;
 
-/** Starts a chat with an agent tab, as the New chat dialog does, and waits for its terminal. */
-async function startChat(
+async function createChat(
   request: Request,
-  agentId: string,
   project: string,
+  name: string,
   selection: WorkspaceSelection,
-) {
+): Promise<{ state: TerminalDesktopBootstrap; workspace: TaskWorkspace }> {
   const bootstrap = async () => (await request("bootstrap")) as TerminalDesktopBootstrap;
-  const known = new Set((await bootstrap()).sessions.map((session) => session.id));
-  await request("workspace:create", { project, name: "Chat", selection, agentId });
+  const known = new Set((await bootstrap()).workspaces.map((item) => item.id));
+  await request("workspace:create", { project, name, selection });
   let state!: TerminalDesktopBootstrap;
-  let session: TerminalSession | undefined;
+  let workspace: TaskWorkspace | undefined;
   await until(async () => {
     state = await bootstrap();
-    session = state.sessions.find((item) => !known.has(item.id));
-    return !!session && state.terminals.some((terminal) => terminal.sessionId === session!.id);
+    workspace = state.workspaces.find((item) => !known.has(item.id));
+    return !!workspace && !state.operations.some((op) => op.phase !== "ready");
   });
-  return { state, session: session! };
+  return { state, workspace: workspace! };
 }
 
-test("terminal desktop owns independent workspaces, live navigation, Git review and exact persisted resume", async () => {
+test("terminal desktop owns independent chats, live plain shells, Git review and worktree cleanup", async () => {
   // Real path: a worktree is matched to its preparation by the folder Git reports.
   const root = await realpath(await mkdtemp(join(tmpdir(), "kairo-terminal-runtime-")));
   const repo = join(root, "repo");
@@ -76,28 +71,12 @@ test("terminal desktop owns independent workspaces, live navigation, Git review 
     "Initial",
   ]);
   const database = join(root, "sessions.sqlite");
-  const launches: { id: string; native?: NativeAgentSession }[] = [];
-  const fixture = `console.log('AGENT_READY');require('node:readline').createInterface({input:process.stdin}).on('line',line=>{try{const v=JSON.parse(line);require('node:fs').writeFileSync(v.file,v.content);console.log('FILE_SAVED')}catch{}});setInterval(()=>{},1000)`;
   const agents = {
     async refresh() {
       return terminalAgentCatalog.map((agent) => ({
         ...agent,
         installed: agent.id === "codex",
-        resumable: agent.id === "codex",
       }));
-    },
-    async launch(
-      _agentId: string,
-      id: string,
-      native?: NativeAgentSession,
-    ): Promise<TerminalLaunch> {
-      launches.push({ id, native });
-      return {
-        executable: process.execPath,
-        args: ["-e", fixture],
-        title: "Fixture agent",
-        sessionId: id,
-      };
     },
   };
   let runtime = await createTerminalDesktopRuntime(() => {}, {
@@ -108,66 +87,53 @@ test("terminal desktop owns independent workspaces, live navigation, Git review 
   let requestId = 0;
   const request = (method: string, ...args: unknown[]) =>
     runtime.dispatch({ id: ++requestId, method, args });
-  let owned: number[] = [];
+  const owned: number[] = [];
   try {
     await runtime.ready;
     let state = (await request("workspace:open", repo)) as TerminalDesktopBootstrap;
-    assert.equal(state.sessions.length, 0); // Opening a repository does not invent a chat.
     // Adding a project only lists it; no chat exists until one is started inside it.
     assert.deepEqual(state.projects, [await realpath(repo)]);
     assert.equal(state.workspaces.length, 0);
-    const first = await startChat(request, "codex", repo, { kind: "folder" });
-    state = first.state;
-    const primary = first.session;
-    const primaryPty = state.terminals.find((terminal) => terminal.sessionId === primary.id)!;
-    owned.push(primaryPty.pid);
+
+    const first = await createChat(request, repo, "Primary", { kind: "folder" });
+    const primary = first.workspace;
+    const primaryShell = (await request("terminal:create", primary.id)) as WorkspaceTerminal;
+    owned.push(primaryShell.pid);
+    await request("terminal:write", primaryShell.id, "printf 'SHELL_READY\\n'\r");
     await until(async () =>
-      ((await request("terminal:attach", primaryPty.id)) as TerminalSnapshot).buffer.includes(
-        "AGENT_READY\r\n",
+      ((await request("terminal:attach", primaryShell.id)) as TerminalSnapshot).buffer.includes(
+        "SHELL_READY\r\n",
       ),
     );
-    // Another agent tab in the same chat shares its folder.
-    state = (await request(
-      "session:new",
-      "codex",
-      primary.workspaceId,
-    )) as TerminalDesktopBootstrap;
-    const shared = state.sessions.find((session) => session.id === state.activeSessionId)!;
-    const sharedPty = state.terminals.find((terminal) => terminal.sessionId === shared.id)!;
-    owned.push(sharedPty.pid);
-    assert.equal(shared.workspaceId, primary.workspaceId);
-    assert.notEqual(sharedPty.pid, primaryPty.pid);
-    await request("session:archive", shared.id);
-    const worktree = await startChat(request, "codex", repo, {
+
+    const worktree = await createChat(request, repo, "Isolated", {
       kind: "worktree",
       branch: "task-a",
     });
-    state = worktree.state;
-    const isolated = worktree.session;
-    const isolatedPty = state.terminals.find((terminal) => terminal.sessionId === isolated.id)!;
-    owned.push(isolatedPty.pid);
-    const directory = state.workspaces.find(
-      (workspace) => workspace.id === isolated.workspaceId,
-    )!.directory;
-    assert.notEqual(primary.workspaceId, isolated.workspaceId);
+    const isolated = worktree.workspace;
+    assert.notEqual(primary.id, isolated.id);
+    const isolatedShell = (await request("terminal:create", isolated.id)) as WorkspaceTerminal;
+    owned.push(isolatedShell.pid);
     await request(
       "terminal:write",
-      isolatedPty.id,
-      JSON.stringify({ file: "proof.txt", content: "isolated\n" }) + "\r",
+      isolatedShell.id,
+      "printf 'isolated\\n' > proof.txt && printf 'FILE_SAVED\\n'\r",
     );
     await until(async () =>
-      ((await request("terminal:attach", isolatedPty.id)) as TerminalSnapshot).buffer.includes(
+      ((await request("terminal:attach", isolatedShell.id)) as TerminalSnapshot).buffer.includes(
         "FILE_SAVED\r\n",
       ),
     );
-    assert.equal(await readFile(join(directory, "proof.txt"), "utf8"), "isolated\n");
+    assert.equal(await readFile(join(isolated.directory, "proof.txt"), "utf8"), "isolated\n");
     await assert.rejects(readFile(join(repo, "proof.txt")), /ENOENT/);
-    state = (await request("session:open", primary.id)) as TerminalDesktopBootstrap;
+
+    state = (await request("workspace:select", primary.id)) as TerminalDesktopBootstrap;
     assert.equal(state.terminals.filter((terminal) => terminal.state === "running").length, 2);
     assert.equal(
-      state.terminals.find((terminal) => terminal.sessionId === isolated.id)!.id,
-      isolatedPty.id,
+      state.terminals.find((terminal) => terminal.workspaceId === isolated.id)!.id,
+      isolatedShell.id,
     );
+
     const review = (await request("workspace:review", isolated.id, "task")) as WorkspaceReview;
     assert.deepEqual(
       review.changes.map((change) => change.path),
@@ -178,26 +144,21 @@ test("terminal desktop owns independent workspaces, live navigation, Git review 
         .diff,
       /isolated/,
     );
-    state = (await request("session:archive", isolated.id)) as TerminalDesktopBootstrap;
-    assert.ok(state.archivedSessions.some((session) => session.id === isolated.id));
-    assert.ok(!state.terminals.some((terminal) => terminal.sessionId === isolated.id));
-    assert.ok(state.terminals.some((terminal) => terminal.sessionId === primary.id));
-    await assert.rejects(request("worktrees:remove", isolated.workspaceId), /contains staged/);
-    await rm(join(directory, "proof.txt"));
-    state = (await request("worktrees:remove", isolated.workspaceId)) as TerminalDesktopBootstrap;
-    assert.ok(
-      state.workspaces.find((workspace) => workspace.id === isolated.workspaceId)!.removedAt,
-    );
-    await assert.rejects(request("session:restore", isolated.id), /unavailable/);
-    await request("session:stop", primary.id);
-    await request("session:native", primary.id, { id: "native-exact-session" });
-    await request("session:rename", primary.id, "Persistent terminal");
+
+    await request("terminal:close", isolatedShell.id);
+    await assert.rejects(request("worktrees:remove", isolated.id), /contains staged/);
+    await rm(join(isolated.directory, "proof.txt"));
+    state = (await request("worktrees:remove", isolated.id)) as TerminalDesktopBootstrap;
+    assert.ok(state.workspaces.find((workspace) => workspace.id === isolated.id)!.removedAt);
+
+    await request("workspace:rename", primary.id, "Persistent chat");
     await runtime.close();
     assert.ok(
       !(await terminalProcesses()).some(
         (process) => owned.includes(process.pid) && !process.zombie,
       ),
     );
+
     runtime = await createTerminalDesktopRuntime(() => {}, {
       store: await SqliteTerminalSessionStore.open(database),
       agents,
@@ -205,13 +166,11 @@ test("terminal desktop owns independent workspaces, live navigation, Git review 
     });
     await runtime.ready;
     state = (await request("bootstrap")) as TerminalDesktopBootstrap;
-    assert.equal(state.activeSessionId, primary.id);
+    assert.equal(state.activeWorkspaceId, primary.id);
     assert.equal(
-      state.sessions.find((session) => session.id === primary.id)!.title,
-      "Persistent terminal",
+      state.workspaces.find((workspace) => workspace.id === primary.id)!.name,
+      "Persistent chat",
     );
-    assert.equal(launches.at(-1)!.native!.id, "native-exact-session");
-    owned.push(state.terminals[0].pid);
     await runtime.close();
     await assert.rejects(request("bootstrap"), /shutting down/);
     assert.ok(
@@ -225,147 +184,7 @@ test("terminal desktop owns independent workspaces, live navigation, Git review 
   }
 });
 
-test("missing resume identity invokes a native picker or requires an explicit fresh start", async () => {
-  const root = await mkdtemp(join(tmpdir(), "kairo-resume-policy-"));
-  const launches: { agent: string; native?: NativeAgentSession; picker: boolean }[] = [];
-  class EmptyReader extends NativeSessionReader {
-    override supports() {
-      return false;
-    }
-  }
-  const agents = {
-    async refresh() {
-      return terminalAgentCatalog.map((agent) => ({
-        ...agent,
-        installed: true,
-        resumable: ["codex", "opencode"].includes(agent.id),
-      }));
-    },
-    async launch(
-      agent: string,
-      id: string,
-      native?: NativeAgentSession,
-      picker = false,
-    ): Promise<TerminalLaunch> {
-      launches.push({ agent, native, picker });
-      return {
-        executable: process.execPath,
-        args: ["-e", "setInterval(()=>{},1000)"],
-        title: agent,
-        sessionId: id,
-      };
-    },
-  };
-  const runtime = await createTerminalDesktopRuntime(() => {}, {
-    store: await SqliteTerminalSessionStore.open(join(root, "state.sqlite")),
-    agents,
-    nativeReader: new EmptyReader(root),
-  });
-  let seq = 0;
-  const request = (method: string, ...args: unknown[]) =>
-    runtime.dispatch({ id: ++seq, method, args });
-  try {
-    await runtime.ready;
-    const started = await startChat(request, "opencode", root, { kind: "folder" });
-    const chatId = started.session.workspaceId;
-    const open = started.session.id;
-    assert.ok(started.session.lastStartedAt);
-    await request("session:stop", open);
-    const count = launches.length;
-    await assert.rejects(request("session:start", open), /native session ID is missing/);
-    assert.equal(launches.length, count);
-    await request("session:start", open, "fresh");
-    assert.equal(launches.length, count + 1);
-    await request("session:stop", open);
-    let state = (await request("session:new", "codex", chatId)) as TerminalDesktopBootstrap;
-    const codex = state.activeSessionId!;
-    await request("session:stop", codex);
-    await request("session:start", codex);
-    assert.equal(launches.at(-1)!.picker, true);
-    assert.equal(launches.at(-1)!.native, undefined);
-    await request("session:stop", codex);
-    state = (await request("session:new", "aider", chatId)) as TerminalDesktopBootstrap;
-    const aider = state.activeSessionId!;
-    await request("session:stop", aider);
-    state = (await request("session:start", aider)) as TerminalDesktopBootstrap;
-    assert.match(state.sessionNotices[aider], /fresh conversation each time/);
-    assert.equal(launches.at(-1)!.picker, false);
-    const child = join(root, "child");
-    await mkdir(child);
-    state = (await startChat(request, "codex", child, { kind: "folder" })).state;
-    const canonicalChild = await realpath(child);
-    assert.ok(state.terminals.some((terminal) => terminal.directory === canonicalChild));
-    assert.ok(state.terminals.some((terminal) => terminal.sessionId === aider));
-  } finally {
-    await runtime.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("automatic native identity is persisted and ambiguous candidates cannot silently replace it", async () => {
-  const root = await mkdtemp(join(tmpdir(), "kairo-native-binding-"));
-  class Reader extends NativeSessionReader {
-    records: NativeSessionRecord[] = [];
-    override supports() {
-      return true;
-    }
-    override async list() {
-      return this.records;
-    }
-  }
-  const reader = new Reader(root),
-    events: string[] = [];
-  const agents = {
-    async refresh() {
-      return terminalAgentCatalog.map((agent) => ({ ...agent, installed: true, resumable: true }));
-    },
-    async launch(_agent: string, id: string): Promise<TerminalLaunch> {
-      return {
-        executable: process.execPath,
-        args: ["-e", "setInterval(()=>{},1000)"],
-        title: "Codex",
-        sessionId: id,
-      };
-    },
-  };
-  const runtime = await createTerminalDesktopRuntime((event) => events.push(event), {
-    store: await SqliteTerminalSessionStore.open(join(root, "state.sqlite")),
-    agents,
-    nativeReader: reader,
-  });
-  let seq = 0;
-  const request = (method: string, ...args: unknown[]) =>
-    runtime.dispatch({ id: ++seq, method, args });
-  try {
-    await runtime.ready;
-    const id = (await startChat(request, "codex", root, { kind: "folder" })).session.id;
-    let state: TerminalDesktopBootstrap;
-    reader.records = [{ id: "native-own", createdAt: Date.now(), updatedAt: Date.now() }];
-    await until(
-      async () =>
-        !!((await request("bootstrap")) as TerminalDesktopBootstrap).sessions[0].nativeSession,
-    );
-    state = (await request("bootstrap")) as TerminalDesktopBootstrap;
-    assert.equal(state.sessions[0].nativeSession!.id, "native-own");
-    assert.ok(events.includes("sessions:changed"));
-    reader.records.push(
-      { id: "ambiguous-a", createdAt: Date.now(), updatedAt: Date.now() },
-      { id: "ambiguous-b", createdAt: Date.now(), updatedAt: Date.now() },
-    );
-    await until(
-      async () =>
-        !((await request("bootstrap")) as TerminalDesktopBootstrap).sessions[0].nativeSession,
-    );
-    state = (await request("bootstrap")) as TerminalDesktopBootstrap;
-    assert.match(state.sessionNotices[id], /More than one native conversation/);
-    await request("session:stop", id);
-  } finally {
-    await runtime.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("workspace archive drains agent and shell terminals, preserves session flags and restores without launching all tabs", async () => {
+test("workspace archive drains shell terminals, preserves metadata and restores without launching tabs", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "kairo-workspace-runtime-")));
   const store = await SqliteTerminalSessionStore.open(join(root, "state.sqlite"));
   const target = store.addChat({
@@ -374,10 +193,6 @@ test("workspace archive drains agent and shell terminals, preserves session flag
     kind: "folder",
     managed: false,
   });
-  const current = store.create(target.id, "codex");
-  store.setNativeSession(current.id, { id: "native-proof" });
-  const archived = store.create(target.id, "codex");
-  store.archive(archived.id);
   const runtime = await createTerminalDesktopRuntime(() => {}, {
     store,
     agents: {
@@ -386,17 +201,8 @@ test("workspace archive drains agent and shell terminals, preserves session flag
           {
             ...terminalAgentCatalog.find((a) => a.id === "codex")!,
             installed: true,
-            resumable: true,
           },
         ];
-      },
-      async launch(_agent, id) {
-        return {
-          executable: process.execPath,
-          args: ["-e", "setInterval(()=>{},1000)"],
-          title: "Fixture",
-          sessionId: id,
-        };
       },
     },
   });
@@ -405,7 +211,6 @@ test("workspace archive drains agent and shell terminals, preserves session flag
     runtime.dispatch({ id: ++counter, method, args });
   try {
     await runtime.ready;
-    await request("session:open", current.id);
     const shell = (await request("terminal:create", target.id)) as { id: string; pid: number };
     await request("workspace:tab", target.id, `terminal:${shell.id}`);
     await request("workspace:rename", target.id, "New name");
@@ -414,38 +219,18 @@ test("workspace archive drains agent and shell terminals, preserves session flag
     let snapshot = (await request("bootstrap")) as TerminalDesktopBootstrap;
     assert.equal(snapshot.terminals.length, 0);
     assert.equal(snapshot.activeWorkspaceId, undefined);
-    assert.equal(
-      snapshot.sessions.find((s) => s.id === current.id)?.nativeSession?.id,
-      "native-proof",
-    );
-    assert.ok(snapshot.archivedSessions.find((s) => s.id === archived.id));
     assert.equal(snapshot.workspaces[0].name, "New name");
     assert.equal(snapshot.workspaces[0].pinned, true);
     assert.ok(snapshot.workspaces[0].archivedAt);
     const reopened = (await request("workspace:open", root)) as TerminalDesktopBootstrap;
     assert.ok(reopened.projects.includes(root));
-    assert.equal(reopened.activeSessionId, undefined);
     assert.deepEqual(await request("worktrees:list", root), []);
-    await assert.rejects(request("session:open", current.id), /Restore/);
     await assert.rejects(request("terminal:create", target.id), /Restore/);
     await request("workspace:restore", target.id);
     snapshot = (await request("workspace:select", target.id)) as TerminalDesktopBootstrap;
     assert.equal(snapshot.terminals.length, 0);
-    assert.ok(snapshot.archivedSessions.find((s) => s.id === archived.id));
     await assert.rejects(request("workspace:tab", target.id, "terminal:foreign"), /belonging/);
     assert.throws(() => process.kill(shell.pid, 0), { code: "ESRCH" });
-    const foreign = store.addChat({
-      directory: join(root, "foreign"),
-      projectPath: root,
-      kind: "folder",
-      managed: false,
-    });
-    const foreignSession = store.create(foreign.id, "codex");
-    store.updateWorkspace(foreign.id, { archivedAt: Date.now() });
-    store.updateWorkspace(target.id, { lastTab: `session:${foreignSession.id}` });
-    const selected = (await request("workspace:select", target.id)) as TerminalDesktopBootstrap;
-    assert.equal(selected.activeWorkspaceId, target.id);
-    assert.equal(selected.activeSessionId, undefined);
     const external = join(root, "external-folder");
     await mkdir(external);
     const externalId = store.addChat({
@@ -466,17 +251,15 @@ test("workspace archive drains agent and shell terminals, preserves session flag
   }
 });
 
-test("navigation bootstrap omits archived history and preparation bodies while detail requests preserve them", async () => {
+test("navigation bootstrap omits preparation bodies while detail requests preserve them", async () => {
   const root = await mkdtemp(join(tmpdir(), "kairo-navigation-details-"));
   const store = await SqliteTerminalSessionStore.open(join(root, "sessions.sqlite"));
-  const workspace = store.addChat({
+  store.addChat({
     projectPath: root,
     directory: root,
     kind: "folder",
     managed: false,
   });
-  const session = store.create(workspace.id, "codex");
-  store.archive(session.id);
   store.saveOperation({
     id: "preparation",
     repositoryPath: root,
@@ -494,24 +277,17 @@ test("navigation bootstrap omits archived history and preparation bodies while d
       async refresh() {
         return [];
       },
-      async launch() {
-        throw new Error("No agent should launch.");
-      },
     },
   });
   const request = (method: string, ...args: unknown[]) => runtime.dispatch({ id: 1, method, args });
   try {
     const navigation = (await request("bootstrap", true)) as TerminalDesktopBootstrap;
-    assert.deepEqual(navigation.archivedSessions, []);
     assert.equal("output" in navigation.operations[0], false);
     assert.equal("preferences" in navigation.operations[0], false);
-    assert.equal(((await request("sessions:archived")) as { id: string }[])[0].id, session.id);
     assert.equal(
       ((await request("workspace:operation", "preparation")) as { output: string }).output,
       "setup output",
     );
-    const complete = (await request("bootstrap")) as TerminalDesktopBootstrap;
-    assert.equal(complete.archivedSessions[0].id, session.id);
     await assert.rejects(request("workspace:operation", "missing"), /not found/i);
   } finally {
     await runtime.close();
@@ -534,7 +310,7 @@ test("a chat whose reply was cut off by the backend stopping says so when the ba
   store.appendChat(chat.id, [{ kind: "user", text: "count to forty" }], "claude");
   const runtime = await createTerminalDesktopRuntime(() => {}, {
     store,
-    agents: { refresh: async () => [], launch: async () => ({}) as never },
+    agents: { refresh: async () => [] },
     worktrees: new GitWorkspaces(join(root, "worktrees")),
   });
   try {
@@ -562,11 +338,7 @@ test("chats share a folder, and it is removed only with the last chat that uses 
       return terminalAgentCatalog.map((agent) => ({
         ...agent,
         installed: false,
-        resumable: false,
       }));
-    },
-    async launch(): Promise<TerminalLaunch> {
-      throw new Error("No agent runs in this test.");
     },
   };
   const runtime = await createTerminalDesktopRuntime(() => {}, { store, agents });
@@ -641,11 +413,7 @@ test("chat details, project scripts, folder cursor path, and branch switching gu
       return terminalAgentCatalog.map((agent) => ({
         ...agent,
         installed: false,
-        resumable: false,
       }));
-    },
-    async launch(): Promise<TerminalLaunch> {
-      throw new Error("No agent runs in this test.");
     },
   };
   const runtime = await createTerminalDesktopRuntime(() => {}, {

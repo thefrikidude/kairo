@@ -4,7 +4,6 @@ import {
   FolderOpen,
   GitCompareArrows,
   Layers,
-  Plus,
   SquareMenu,
   SquareTerminal,
 } from "lucide-react";
@@ -19,15 +18,13 @@ import { cn } from "./lib/utils.js";
 
 type Tab = "files" | "changes" | "terminal";
 
-/** Icon actions at the top right, like Claude's: + for a new agent, then the workspace panels. */
+/** Icon actions at the top right for terminals, files, review, background tasks, and chat details. */
 export function TopbarActions({
-  canOpenTab,
   canOpenTerminal,
   canOpenPanel,
   panelTab,
   changeCount,
   terminalCount,
-  onAgent,
   onPanel,
   leading,
   onBackground,
@@ -37,7 +34,6 @@ export function TopbarActions({
   detailsOpen,
   onDetails,
 }: {
-  canOpenTab: boolean;
   canOpenTerminal: boolean;
   canOpenPanel: boolean;
   /** The panel tab that is currently open, if any. */
@@ -45,7 +41,6 @@ export function TopbarActions({
   changeCount: number;
   /** Plain shells open in this chat. */
   terminalCount: number;
-  onAgent(): void;
   onPanel(tab: Tab): void;
   /** Shown before the icons, for example the agent status pill. */
   leading?: React.ReactNode;
@@ -62,18 +57,6 @@ export function TopbarActions({
   return (
     <div className="topbar-actions ml-auto flex shrink-0 items-center gap-0.5">
       {leading}
-      <Button
-        variant="ghost"
-        size="icon"
-        className={icon}
-        aria-label="New agent tab"
-        title="New agent"
-        disabled={!canOpenTab}
-        onClick={onAgent}
-      >
-        <Plus />
-      </Button>
-      <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
       <Button
         variant="ghost"
         size="icon"

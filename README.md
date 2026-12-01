@@ -10,7 +10,7 @@ Claude Code, Codex, Antigravity, OpenCode, Cursor, Grok and many more run on you
 
 ## What you get
 
-- **One place for every agent.** Claude and Codex chat directly in Kairo. The others run as their own command-line apps in real terminals.
+- **One place for your coding agents.** Chat directly with Claude and Codex in Kairo, with plain shells beside every chat for builds, tests and scripts.
 - **Parallel work without collisions.** Start a chat in its own Git worktree and branch, or share the project folder when you want to.
 - **See who needs you.** Every chat shows whether its agent is working, waiting for your approval or idle.
 - **Review before you ship.** Browse files and read unified or split diffs next to the conversation.
@@ -55,14 +55,6 @@ pnpm desktop:build
 node scripts/verify/daemon-e2e.mjs
 ```
 
-Set `KAIRO_ACP_AGENT` to a JSON array such as `["node","dist/infrastructure/acp/fixture-agent.js"]` to chat with a small fixture agent instead of the real adapter; the chat and delegation tests use it, so they need no agent or provider usage. `scripts/verify/control.mjs` launches an isolated app with fixture agents so a change can be driven and screenshotted like a user would.
+Set `KAIRO_ACP_AGENT` to a JSON array such as `["node","dist/infrastructure/acp/fixture-agent.js"]` to chat with a small fixture agent instead of the real adapter; the chat and delegation tests use it, so they need no agent or provider usage. `scripts/verify/control.mjs` launches an isolated app so a change can be driven and screenshotted like a user would.
 
-An additional **opt-in, experimental** smoke exercises installed, authenticated Codex and OpenCode:
-
-```sh
-node scripts/installed-agent-smoke.mjs
-```
-
-It sends small proof tasks to real agents and can consume provider usage. `KAIRO_NATIVE_CODEX_MODEL` and `KAIRO_NATIVE_OPENCODE_MODEL` override the test models without modifying CLI configuration; otherwise the CLIs use their configured models. `KAIRO_NATIVE_OUTPUT` selects the evidence directory. Native CLI trust, model availability and authentication can affect the run; a complete installed-agent workflow/restart pass is still pending verification.
-
-`node scripts/desktop-benchmark.mjs` measures fresh launches and painted session switching with 24 chat/session records and fixture CLI terminals. `KAIRO_BENCH_RUNS` controls sample count; `KAIRO_BENCH_OUTPUT` selects the report directory. Stage measurements separate Kairo-owned RSS from shells/agents, and include noisy output and three open/close recovery cycles. `KAIRO_BENCH_EMPTY=1` measures idle startup and memory. Shared pages may be counted repeatedly. Compare compatible terminal-desktop revisions only.
+`node scripts/desktop-benchmark.mjs` measures fresh launches and painted chat switching with 24 chat records. `KAIRO_BENCH_RUNS` controls sample count; `KAIRO_BENCH_OUTPUT` selects the report directory. Stage measurements separate Kairo-owned RSS from shells, and include noisy output and three open/close recovery cycles. `KAIRO_BENCH_EMPTY=1` measures idle startup and memory. Shared pages may be counted repeatedly. Compare compatible revisions only.

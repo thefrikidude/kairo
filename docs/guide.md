@@ -5,9 +5,8 @@ The details behind the [README](../README.md).
 ## Projects and chats
 
 1. Select **Add folder** in the sidebar (or **Open project folder** in the command palette) and choose a local folder. It becomes a project.
-2. Select **New chat** (sidebar or Cmd/Ctrl+Shift+N) and choose where it runs: a recent folder, **No project**, or **Open folder…**. Search by name, or press Enter for the highlighted folder; Cmd/Ctrl+Enter starts it in a new Git worktree instead. The chat takes its name from your first message. For a named chat, an existing worktree or another agent, use the **+** next to a project in the sidebar filter.
-3. In a chat, use **New agent** for another agent tab and **Terminal** for a plain shell. Every tab in a chat shares its folder, files and Git state.
-4. Select **Open agent terminal** for a stopped session. Kairo runs the CLI in an interactive shell.
+2. Select **New chat** (sidebar or Cmd/Ctrl+Shift+N) and choose where it runs: a recent folder, **No project**, or **Open folder…**. Search by name, or press Enter for the highlighted folder; Cmd/Ctrl+Enter starts it in a new Git worktree instead. The chat takes its name from your first message. For a named chat or an existing worktree, use the **+** next to a project in the sidebar filter.
+3. In a chat, use **Terminal** (Cmd/Ctrl+backquote) for a plain shell. Every shell in a chat shares its folder, files and Git state.
 
 A chat runs in one of three places:
 
@@ -15,13 +14,13 @@ A chat runs in one of three places:
 - **New Git worktree**: an isolated checkout on a new branch, so its changes cannot collide with another chat's. This needs a Git project.
 - **Existing worktree**: a worktree you already have.
 
-A chat with no project gets a private empty folder. The agent picker lists the agents it finds installed. **Add another agent…** shows the full 45-agent catalog, with installation guides for missing ones. Install the CLI yourself and return to Kairo; the list updates when the window regains focus. Kairo does not install agents for you.
+A chat with no project gets a private empty folder (its plain shells open in your home folder).
 
-The sidebar lists chats with pinned ones first, then by most recent activity, and can be filtered to one project or to chats with no project. Each chat shows its status: working (with how long), **Needs you** when an agent waits for approval, or idle. For terminal agents the status is inferred from output: a terminal that goes quiet on an approval-style prompt counts as waiting. This is a heuristic, not a signal from the agent; output right after your own keystrokes is treated as echo. Switching tabs keeps their processes running and preserves terminal screens and scrollback. Exit the agent to return to the same terminal's prompt. Ctrl+Z suspends a foreground agent; `fg` returns to it. The right sidebar contains **Files** and **Review**.
+The sidebar lists chats with pinned ones first, then by most recent activity, and can be filtered to one project or to chats with no project. Each chat shows its status: working (with how long), **Needs you** when an agent waits for approval, or idle. Switching chats keeps open shells running and preserves terminal screens and scrollback. The right sidebar contains **Files**, **Review**, **Terminal** and **Chat details**.
 
 ## Chat with an agent
 
-Start a chat with **Kairo chat (choose the agent in the chat)**, or type in the message box of a chat with nothing running. Claude and Codex chat in Kairo; other agents still run in terminals, and a message to one says so instead of being lost.
+Start a chat and type in the message box. Claude and Codex chat directly in Kairo through their ACP adapters.
 
 Kairo starts the agent through its ACP adapter and shows the conversation as it streams, with tool calls, permission requests and **Stop**. A permission request appears as a card with the agent's own options. Below the message box are the pickers for the agent's permission mode (Manual, Accept edits, Plan, Auto, Bypass permissions) and model; your choices are remembered per chat, and the pickers appear straight away because Kairo remembers the settings the agent offered last time. Typing `/` lists the agent's slash commands, and for Claude Kairo adds `/plan`, `/auto`, `/accept-edits` and `/manual` as mode switches.
 
@@ -58,13 +57,11 @@ New managed worktree paths end in the project's folder name, inside a chat direc
 
 ## Closing, archiving and deleting
 
-**Close** (tabs) stops a terminal; closing an agent tab keeps its conversation identity and moves it to **Settings → Closed agent tabs**. **Archive** (chats) closes all its terminals and hides it while keeping files, branches, history and agent identities; restore it from **Settings → Archived chats**. Restoring does not launch tabs. **Delete** (chats) removes the chat and its history. Its folder is removed only with the last chat that uses it: a Kairo-managed worktree goes through `git worktree remove`, which Git refuses while staged, unstaged, untracked or ignored files, or unmerged commits remain, and the branch is always kept. A project folder is never deleted. **Delete project** removes a project's chats by the same rule and forgets the project.
+**Close** (tabs) stops a plain terminal. **Archive** (chats) closes all its terminals and hides it while keeping files, branches and history; restore it from **Settings → Archived chats**. Restoring does not launch terminals. **Delete** (chats) removes the chat and its history. Its folder is removed only with the last chat that uses it: a Kairo-managed worktree goes through `git worktree remove`, which Git refuses while staged, unstaged, untracked or ignored files, or unmerged commits remain, and the branch is always kept. A project folder is never deleted. **Delete project** removes a project's chats by the same rule and forgets the project.
 
 Right-click a chat to rename, pin/unpin, archive or delete it. Right-click a project for New chat or Delete project. Shift+F10 opens the same menu from a focused row. The command palette (Cmd/Ctrl+J) lists the same actions for the selected chat, plus Project setup, Open project folder, Settings and theme. Pins, names and last selected tabs persist in SQLite.
 
-Right-click an agent tab to rename or close it; right-click a plain terminal tab to close it. Closing an agent tab stops its terminal and keeps its metadata and the agent's own conversation history. Restore it from **Settings → Closed agent tabs**, where it can also be deleted; deleting session metadata does not delete files or CLI history.
-
-On macOS Kairo also puts an icon in the menu bar, with **Open Kairo** and **Quit Kairo**. The active agent session is reopened on startup. Codex and OpenCode conversation IDs are captured from their local metadata stores, matched to the chat's folder and launch time. Ambiguous matches are refused instead of choosing a global “last session.” When matching agents share a directory, Kairo keeps previously captured IDs but does not assign new ones automatically; use the CLI’s conversation picker for recovery. Automatic identity capture is limited to Codex and OpenCode; other agents use their own history/resume controls and may need a new Kairo session after restart.
+Right-click a plain terminal tab to rename or close it. On macOS Kairo also puts an icon in the menu bar, with **Open Kairo**, **Quit Kairo**, and **Quit and stop agents**.
 
 ## Files and review
 
@@ -72,7 +69,7 @@ On macOS Kairo also puts an icon in the menu bar, with **Open Kairo** and **Quit
 
 **Review** lists changed paths and loads the selected diff in unified or split view. Task scope shows changes since the chat's starting commit, including agent-created commits. Working-tree scope includes staged, unstaged and untracked changes. The visible panel refreshes independently of terminal output. File lists and diff rows are virtualized.
 
-**Settings** has four tabs: General (appearance and agent orchestration), Archived chats (restore or delete), Closed agent tabs, and Keyboard shortcuts.
+**Settings** has three tabs: General (appearance and agent orchestration), Archived chats (restore or delete), and Keyboard shortcuts.
 
 ## Keyboard shortcuts
 

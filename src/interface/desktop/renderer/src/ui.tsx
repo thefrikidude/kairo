@@ -40,11 +40,10 @@ import { Ago, Elapsed } from "./time-label.js";
 const noWorkspaces: TaskWorkspace[] = [];
 const noTerminals: DesktopBootstrap["terminals"] = [];
 import { WorkspaceTitle } from "./workspace-title.js";
-import { TerminalTabs } from "./terminal-tabs.js";
-import { activityClass, activityLabel } from "./activity.js";
+import type { activityLabel } from "./activity.js";
 import { monogramTone, projectMonogram, Sidebar } from "./sidebar.js";
 import { SettingsDialog } from "./settings-screen.js";
-import { AgentPicker, ConfirmDialog, NewSessionDialog, RenameDialog } from "./session-dialogs.js";
+import { ConfirmDialog, RenameDialog } from "./session-dialogs.js";
 import { HomeScreen, seedThread } from "./home-screen.js";
 import { NewSession, type StartOptions } from "./new-session.js";
 import { WorkspaceDialog, ProjectSettings } from "./workspace-dialog.js";
@@ -67,7 +66,6 @@ const storedNumber = (key: string, fallback: number, min: number, max: number) =
 
 export function DesktopApp(): React.JSX.Element {
   const [state, setState] = useState<DesktopBootstrap>();
-  const [archived, setArchived] = useState<DesktopBootstrap["archivedSessions"]>([]);
   const [preparationOutput, setPreparationOutput] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -109,15 +107,9 @@ export function DesktopApp(): React.JSX.Element {
   const [scope, setScope] = useState<ReviewScope>("task");
   const [revision, setRevision] = useState(0);
   const [target, setTarget] = useState<{ path: string; nonce: number; workspaceId: string }>();
-  const [newOpen, setNewOpen] = useState(false);
-  const [agentId, setAgentId] = useState(localStorage.getItem("kairo-last-agent") ?? "codex");
-  const [agentQuery, setAgentQuery] = useState("");
-  const [showAllAgents, setShowAllAgents] = useState(false);
-  const [detecting, setDetecting] = useState(false);
   const [rename, setRename] = useState<{
     id: string;
     title: string;
-    workspace?: boolean;
     terminal?: boolean;
   }>();
   const [rowMenu, setRowMenu] = useState<ContextMenuState>();
@@ -128,7 +120,6 @@ export function DesktopApp(): React.JSX.Element {
   >(undefined);
   const [layout, setLayout] = useState<PaneNode>();
   const [dragging, setDragging] = useState<string>();
-  const [paneTabs, setPaneTabs] = useState<Record<string, string>>({});
   const { area: paneArea, rects, register } = usePaneSlots();
   const blankLeaf = useMemo(() => leaf(""), []);
   const closeRowMenu = useCallback(() => setRowMenu(undefined), []);
@@ -140,16 +131,8 @@ export function DesktopApp(): React.JSX.Element {
   const stateRef = useRef(state);
   stateRef.current = state;
   const selectionVersion = useRef(0);
-  const current = state?.sessions.find((session) => session.id === state.activeSessionId);
-  const workspace = state?.workspaces.find(
-    (item) => item.id === (current?.workspaceId ?? state.activeWorkspaceId),
-  );
-  const accessId = current?.id ?? workspace?.id;
-  const currentTerminal = current
-    ? state?.terminals.find((terminal) => terminal.sessionId === current.id)
-    : undefined;
-  const activeTerminalId = currentTerminal?.id;
-  const projectTabs = state?.terminals.filter((t) => t.workspaceId === workspace?.id) ?? [];
+  const workspace = state?.workspaces.find((item) => item.id === state.activeWorkspaceId);
+  const accessId = workspace?.id;
   const showBackground = () => {
     setContextTab("background");
     setContextOpen(true);
@@ -165,44 +148,14 @@ export function DesktopApp(): React.JSX.Element {
       item.id === workspace?.id &&
       !!item.detail?.startsWith("Running in the background"),
   );
-  // Plain shells live in the right panel's Terminal tab, so the top bar only has tabs for agents.
-  const agentTabs = projectTabs.filter((t) => t.sessionId);
-  // Agents running in one checkout share its files, so their edits can collide.
-  const runningAgents = projectTabs.filter((t) => t.sessionId && t.state === "running").length;
-  const stoppedSessions =
-    state?.sessions.filter(
-      (s) => s.workspaceId === workspace?.id && !projectTabs.some((t) => t.sessionId === s.id),
-    ) ?? [];
   const operation =
     state?.operations.find((op) => op.id === operationId) ??
     state?.operations.find(
       (op) =>
         !!op.workspaceId && op.workspaceId === workspace?.id && (op.phase !== "ready" || op.error),
     );
-  // A workspace with nothing running shows the Kairo chat view instead of a bare start prompt.
   const kairoView =
-    !activeTerminalId &&
-    !operationId &&
-    !operation &&
-    !!workspace &&
-    !workspace.archivedAt &&
-    !workspace.unavailable &&
-    !current;
-  useEffect(() => {
-    if (!settings) return;
-    let disposed = false;
-    void window.kairo
-      .archivedSessions()
-      .then((value) => {
-        if (!disposed) setArchived(value);
-      })
-      .catch((cause) => {
-        if (!disposed) setError(message(cause));
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [settings, state]);
+    !operationId && !operation && !!workspace && !workspace.archivedAt && !workspace.unavailable;
   const previousPreparationId = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (previousPreparationId.current !== operation?.id) setPreparationOutput("");
@@ -440,55 +393,6 @@ export function DesktopApp(): React.JSX.Element {
   useEffect(() => {
     localStorage.setItem("kairo-details-open", detailsOpen ? "1" : "0");
   }, [detailsOpen]);
-  const migratedPins = useRef(false);
-  useEffect(() => {
-    if (!state || migratedPins.current) return;
-    migratedPins.current = true;
-    void (async () => {
-      let ids: string[] = [];
-      try {
-        ids = JSON.parse(localStorage.getItem("kairo-pinned-sessions") ?? "[]");
-      } catch {}
-      if (!Array.isArray(ids)) return;
-      for (const workspaceId of new Set(
-        state.sessions
-          .filter((session) => ids.includes(session.id))
-          .map((session) => session.workspaceId),
-      ))
-        await window.kairo.pinWorkspace(workspaceId, true);
-      localStorage.removeItem("kairo-pinned-sessions");
-      if (ids.length) apply(await window.kairo.bootstrap(true));
-    })().catch((cause) => setError(message(cause)));
-  }, [state, apply]);
-  const refreshAgents = useCallback(async () => {
-    setDetecting(true);
-    try {
-      const agents = await window.kairo.refreshAgents();
-      setState((all) => (all ? { ...all, agents } : all));
-      setAgentId((id) =>
-        agents.some((agent) => agent.id === id && agent.installed)
-          ? id
-          : (agents.find((agent) => agent.installed)?.id ?? id),
-      );
-    } catch (cause) {
-      setError(message(cause));
-    } finally {
-      setDetecting(false);
-    }
-  }, []);
-  const beginSession = useCallback(() => {
-    setAgentQuery("");
-    setShowAllAgents(false);
-    setError("");
-    setNewOpen(true);
-    void refreshAgents();
-  }, [refreshAgents]);
-  useEffect(() => {
-    if (!newOpen) return;
-    const refresh = () => void refreshAgents();
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [newOpen, refreshAgents]);
   useEffect(() => {
     if (!contextOpen || !accessId || workspace?.removedAt || settings) return;
     let disposed = false,
@@ -557,34 +461,7 @@ export function DesktopApp(): React.JSX.Element {
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, [
-    beginSession,
-    settings,
-    starting,
-    contextOpen,
-    contextTab,
-    workspace?.id,
-    creatingShell,
-    state?.terminals,
-  ]);
-  const create = async () => {
-    setPending(true);
-    setError("");
-    try {
-      if (!workspace) throw new Error("Select a chat first.");
-      apply(await window.kairo.newSession(agentId, workspace.id));
-      localStorage.setItem("kairo-last-agent", agentId);
-      setNewOpen(false);
-    } catch (cause) {
-      setError(message(cause));
-      await window.kairo
-        .bootstrap(true)
-        .then(apply)
-        .catch(() => {});
-    } finally {
-      setPending(false);
-    }
-  };
+  }, [settings, starting, contextOpen, contextTab, workspace?.id, creatingShell, state?.terminals]);
   const resizeHandle = (kind: "sidebar" | "context") => {
     const value = kind === "sidebar" ? sidebarWidth : contextWidth;
     const update = (value: number) =>
@@ -640,7 +517,6 @@ export function DesktopApp(): React.JSX.Element {
     }
     await action(async () => {
       const value = await window.kairo.selectWorkspace(id);
-      if (tab?.startsWith("session:")) return window.kairo.openSession(tab.slice(8));
       if (tab?.startsWith("terminal:")) await window.kairo.rememberWorkspaceTab(id, tab);
       return tab ? window.kairo.bootstrap(true) : value;
     });
@@ -829,7 +705,7 @@ export function DesktopApp(): React.JSX.Element {
       {
         label: "Rename",
         disabled: pending,
-        run: () => setRename({ id: item.id, title: label, workspace: true }),
+        run: () => setRename({ id: item.id, title: label }),
       },
       {
         label: item.pinned ? "Unpin" : "Pin",
@@ -843,29 +719,12 @@ export function DesktopApp(): React.JSX.Element {
           setConfirm({
             title: "Archive chat?",
             description:
-              "Close this chat’s terminals and hide it. Files, branches, and agent session identities are kept. Restore it from Settings.",
+              "Close this chat’s terminals and hide it. Files, branches, and chat history are kept. Restore it from Settings.",
             action: () => window.kairo.archiveWorkspace(item.id).then(apply),
           }),
       },
       { label: "Delete", disabled: pending, run: () => deleteWorkspace(item) },
     ];
-  };
-  const agentActions = (id: string): ContextAction[] => {
-    const session = state?.sessions.find((session) => session.id === id);
-    return session
-      ? [
-          {
-            label: "Rename",
-            disabled: pending,
-            run: () => setRename({ id, title: session.title }),
-          },
-          {
-            label: "Close",
-            disabled: pending,
-            run: () => void action(() => window.kairo.archiveSession(id)),
-          },
-        ]
-      : [];
   };
   const shellNames = useMemo(() => shellLabels(state?.terminals ?? []), [state?.terminals]);
   /** Plain shells: rename, and close (which stops the shell, so the sidebar asks first). */
@@ -953,19 +812,10 @@ export function DesktopApp(): React.JSX.Element {
   const paneLeaves = leaves(root);
   const primaryLeafId =
     (workspace ? leafForWorkspace(root, workspace.id)?.id : undefined) ?? paneLeaves[0].id;
-  const paneTerminal = (item: Leaf) => {
-    const own =
-      state?.terminals.filter((t) => t.workspaceId === item.workspaceId && t.sessionId) ?? [];
-    return (
-      own.find((t) => t.id === paneTabs[item.id]) ??
-      own.find((t) => t.sessionId && t.state === "running") ??
-      own[0]
-    );
-  };
   // The Terminal tab shows this workspace's plain shells, one at a time.
   const panelShells =
     // In number order, so a refilled "Terminal 2" sits between 1 and 3 rather than at the end.
-    (state?.terminals.filter((t) => !t.sessionId && t.workspaceId === workspace?.id) ?? []).sort(
+    (state?.terminals.filter((t) => t.workspaceId === workspace?.id) ?? []).sort(
       (a, b) => (a.number ?? 0) - (b.number ?? 0),
     );
   const panelShell =
@@ -979,21 +829,11 @@ export function DesktopApp(): React.JSX.Element {
     if (!panelShells.length) void newShell();
   };
   const placements: Record<string, Rect | undefined> = {};
-  for (const item of paneLeaves) {
-    const terminalId =
-      item.id === primaryLeafId
-        ? workspace?.archivedAt || operationId
-          ? undefined
-          : activeTerminalId
-        : paneTerminal(item)?.id;
-    if (terminalId) placements[terminalId] = rects[item.id];
-  }
   const panelVisible = contextOpen && contextTab === "terminal" && !!workspace;
   if (panelVisible && panelShell) placements[panelShell.id] = rects["terminal-panel"];
   const focusPane = (item: Leaf) => {
     if (item.id === primaryLeafId || pending) return;
-    const tab = paneTerminal(item);
-    void chooseWorkspace(item.workspaceId, tab?.sessionId ? `session:${tab.sessionId}` : undefined);
+    void chooseWorkspace(item.workspaceId);
   };
   const closePane = (leafId: string) => {
     const next = closeLeaf(root, leafId);
@@ -1023,29 +863,6 @@ export function DesktopApp(): React.JSX.Element {
         <X />
       </Button>
     );
-  /** With one tab the strip is hidden, so that tab's actions live in the title menu instead. */
-  const onlyTab = agentTabs.length + stoppedSessions.length === 1;
-  const loneTerminal = onlyTab ? agentTabs[0] : undefined;
-  const loneSession = onlyTab ? stoppedSessions[0] : undefined;
-  const loneActions: ContextAction[] = (
-    loneSession
-      ? agentActions(loneSession.id)
-      : loneTerminal?.sessionId
-        ? agentActions(loneTerminal.sessionId)
-        : loneTerminal
-          ? [
-              {
-                label: "Close",
-                disabled: pending,
-                run: () =>
-                  void action(async () => {
-                    await window.kairo.closeTerminal(loneTerminal.id);
-                    return window.kairo.bootstrap(true);
-                  }),
-              },
-            ]
-          : []
-  ).map((item) => ({ ...item, label: `${item.label} tab` }));
   const renderLeaf = (item: Leaf) => {
     const drop = (
       <DropZones
@@ -1056,18 +873,12 @@ export function DesktopApp(): React.JSX.Element {
     const first = item.id === paneLeaves[0].id;
     if (item.id !== primaryLeafId) {
       const owner = state?.workspaces.find((w) => w.id === item.workspaceId);
-      const shown = paneTerminal(item);
       return (
         <SecondaryPane
           key={item.id}
           workspace={owner}
-          terminals={
-            state?.terminals.filter((t) => t.workspaceId === item.workspaceId && t.sessionId) ?? []
-          }
-          tabId={shown?.id}
           first={first}
           actions={owner ? workspaceCommands(owner) : undefined}
-          onTab={(terminal) => setPaneTabs((tabs) => ({ ...tabs, [item.id]: terminal.id }))}
           onRename={(title) =>
             owner && void action(() => window.kairo.renameWorkspace(owner.id, title))
           }
@@ -1076,7 +887,7 @@ export function DesktopApp(): React.JSX.Element {
         >
           <div className="pane-body relative flex min-h-0 flex-1 flex-col">
             <div className="agent-workspace" ref={register(item.id)}>
-              {!shown && owner && (
+              {owner && (
                 <HomeScreen
                   pending={pending}
                   chatId={owner.id}
@@ -1120,37 +931,13 @@ export function DesktopApp(): React.JSX.Element {
             }
             actions={
               !operationId && workspace && !workspace.removedAt
-                ? [...workspaceCommands(workspace), ...loneActions]
-                : undefined
-            }
-            status={
-              loneTerminal?.state === "running" &&
-              (loneTerminal.activity === "working" || loneTerminal.activity === "waiting")
-                ? {
-                    className: activityClass[loneTerminal.activity],
-                    label: activityLabel[loneTerminal.activity],
-                  }
+                ? workspaceCommands(workspace)
                 : undefined
             }
             disabled={pending || !!workspace?.archivedAt}
             onRename={(title) =>
               workspace && void action(() => window.kairo.renameWorkspace(workspace.id, title))
             }
-          />
-          <TerminalTabs
-            workspace={workspace}
-            state={state}
-            operationId={operationId}
-            runningAgents={runningAgents}
-            projectTabs={agentTabs}
-            stoppedSessions={stoppedSessions}
-            activeTerminalId={activeTerminalId}
-            current={current}
-            pending={pending}
-            menuHandlers={menuHandlers}
-            agentActions={agentActions}
-            action={action}
-            selectionVersion={selectionVersion}
           />
           <TopbarActions
             leading={
@@ -1167,7 +954,6 @@ export function DesktopApp(): React.JSX.Element {
               !workspace.unavailable &&
               !creatingShell
             }
-            canOpenTab={!pending && !!workspace && !workspace.archivedAt && !workspace.unavailable}
             canOpenPanel={!!accessId && !workspace?.removedAt}
             panelTab={contextOpen && contextTab !== "background" ? contextTab : undefined}
             onBackground={showBackground}
@@ -1191,7 +977,6 @@ export function DesktopApp(): React.JSX.Element {
             }}
             changeCount={overview?.changes.length ?? 0}
             terminalCount={panelShells.length}
-            onAgent={() => beginSession()}
             onPanel={(tab) => {
               if (tab === "terminal") return toggleTerminal();
               setContextTab(tab);
@@ -1259,7 +1044,7 @@ export function DesktopApp(): React.JSX.Element {
                 onStart={(options) => void startConversation(options)}
               />
             )}
-            {!activeTerminalId && !operationId && !workspace && !groups.length && (
+            {!operationId && !workspace && !groups.length && (
               <HomeScreen
                 pending={pending}
                 agents={installedAgents.map((agent) => ({ id: agent.id, name: agent.name }))}
@@ -1269,54 +1054,33 @@ export function DesktopApp(): React.JSX.Element {
                 onStart={(options) => void startConversation(options)}
               />
             )}
-            {!activeTerminalId &&
-              !operationId &&
-              !kairoView &&
-              (workspace || groups.length > 0) && (
-                <div className="welcome">
-                  <KairoLogo className="welcome-logo" />
-                  <h1>
-                    {workspace?.archivedAt
-                      ? "Chat archived"
-                      : current
-                        ? "Agent terminal stopped"
-                        : workspace
-                          ? "Start an agent session"
-                          : "Choose a chat"}
-                  </h1>
-                  <p>
-                    {workspace?.archivedAt
-                      ? "Restore this chat to open its agent and terminal tabs. Your files and session history are kept."
-                      : current
-                        ? "This chat and its agent session are saved."
-                        : workspace
-                          ? "Choose an installed agent and work in its terminal inside Kairo."
-                          : "Pick one in the sidebar, or start a new chat."}
-                  </p>
-                  {workspace && (
-                    <Button
-                      disabled={
-                        pending ||
-                        !!workspace?.unavailable ||
-                        (!!operation && ["checkout", "copy", "setup"].includes(operation.phase))
-                      }
-                      onClick={() =>
-                        workspace?.archivedAt
-                          ? void action(() => window.kairo.restoreWorkspace(workspace.id))
-                          : current
-                            ? void action(() => window.kairo.startSession(current.id))
-                            : beginSession()
-                      }
-                    >
-                      {workspace?.archivedAt
-                        ? "Restore chat"
-                        : current
-                          ? "Open agent terminal"
-                          : "New agent session"}
-                    </Button>
-                  )}
-                </div>
-              )}
+            {!operationId && !kairoView && (workspace || groups.length > 0) && (
+              <div className="welcome">
+                <KairoLogo className="welcome-logo" />
+                <h1>
+                  {workspace?.archivedAt
+                    ? "Chat archived"
+                    : workspace?.unavailable
+                      ? "Folder unavailable"
+                      : "Choose a chat"}
+                </h1>
+                <p>
+                  {workspace?.archivedAt
+                    ? "Restore this chat to continue working in it. Your files and history are kept."
+                    : workspace?.unavailable
+                      ? "This chat's folder could not be found on disk."
+                      : "Pick one in the sidebar, or start a new chat."}
+                </p>
+                {workspace?.archivedAt && (
+                  <Button
+                    disabled={pending}
+                    onClick={() => void action(() => window.kairo.restoreWorkspace(workspace.id))}
+                  >
+                    Restore chat
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
           {detailsVisible && workspace && (
             <ChatDetailsPanel
@@ -1330,9 +1094,6 @@ export function DesktopApp(): React.JSX.Element {
               onNewWorktree={(projectPath) => void openNewChat(projectPath, true)}
               onRunScript={runProjectScript}
               onOpenChat={(id) => void chooseWorkspace(id)}
-              onOpenSession={(sessionId) =>
-                void chooseWorkspace(workspace.id, `session:${sessionId}`)
-              }
             />
           )}
           {drop}
@@ -1361,12 +1122,9 @@ export function DesktopApp(): React.JSX.Element {
     (item: TaskWorkspace) => {
       const chatSince = chatStatusById.get(item.id)?.since ?? 0;
       const termSince = terminalStatusById.get(item.id)?.since ?? 0;
-      const sessionAt = (state?.sessions ?? [])
-        .filter((session) => session.workspaceId === item.id)
-        .reduce((best, session) => Math.max(best, session.updatedAt), 0);
-      return Math.max(chatSince, termSince, sessionAt, item.createdAt);
+      return Math.max(chatSince, termSince, item.createdAt);
     },
-    [chatStatusById, terminalStatusById, state?.sessions],
+    [chatStatusById, terminalStatusById],
   );
 
   const renderWorkspace = (item: TaskWorkspace) => {
@@ -1375,13 +1133,9 @@ export function DesktopApp(): React.JSX.Element {
     const termActivity = workspaceActivity(item.id);
     const chatState = chatStatusById.get(item.id);
     const termState = terminalStatusById.get(item.id);
-    const sessions = (state?.sessions ?? [])
-      .filter((session) => session.workspaceId === item.id)
-      .sort((a, b) => a.updatedAt - b.updatedAt);
-    const usedSessionIds = sessions.map((session) => session.agentId);
     const runningIds = (state?.terminals ?? [])
       .filter((t) => t.workspaceId === item.id && t.state === "running")
-      .map((t) => detectAgent(t.foreground, state?.agents ?? [], [...usedSessionIds].reverse())?.id)
+      .map((t) => detectAgent(t.foreground, state?.agents ?? [])?.id)
       .filter((id): id is string => !!id);
     // Distinct agents in chronological order so the most recently active sits rightmost.
     const orderedAgents: string[] = [];
@@ -1390,14 +1144,9 @@ export function DesktopApp(): React.JSX.Element {
       if (existing >= 0) orderedAgents.splice(existing, 1);
       orderedAgents.push(id);
     };
-    for (const id of usedSessionIds) pushAgent(id);
     for (const id of chatState?.agentIds ?? (chatState?.agentId ? [chatState.agentId] : []))
       pushAgent(id);
     for (const id of runningIds) pushAgent(id);
-
-    // Opening a workspace from the sidebar shows its agent, not whichever shell was last open.
-    const lastSession = sessions.at(-1);
-    const agentTab = lastSession ? `session:${lastSession.id}` : undefined;
 
     const working = chatState?.state === "working" || termActivity === "working";
     const needsYou = !working && (chatState?.state === "needs_you" || termActivity === "waiting");
@@ -1435,7 +1184,7 @@ export function DesktopApp(): React.JSX.Element {
           className="session workspace-card"
           aria-current={workspace?.id === item.id ? "page" : undefined}
           disabled={pending}
-          onClick={() => void chooseWorkspace(item.id, agentTab)}
+          onClick={() => void chooseWorkspace(item.id)}
         >
           <span className="flex w-full items-center justify-between gap-2 text-xs">
             <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
@@ -1552,24 +1301,6 @@ export function DesktopApp(): React.JSX.Element {
     })),
   ];
   const installedAgents = state?.agents.filter((agent) => agent.installed) ?? [];
-  const listAll = showAllAgents || (!detecting && !installedAgents.length);
-  const agentPicker = () => (
-    <AgentPicker
-      agents={state?.agents ?? []}
-      installed={installedAgents}
-      listAll={listAll}
-      detecting={detecting}
-      agentId={agentId}
-      query={agentQuery}
-      showAll={showAllAgents}
-      onAgent={setAgentId}
-      onQuery={setAgentQuery}
-      onToggleAll={() => setShowAllAgents((value) => !value)}
-      onInstall={(id) =>
-        void window.kairo.openAgentHomepage(id).catch((cause) => setError(message(cause)))
-      }
-    />
-  );
   return (
     <div
       ref={paneArea}
@@ -1722,7 +1453,6 @@ export function DesktopApp(): React.JSX.Element {
         theme={themeChoice}
         onTheme={setThemeChoice}
         state={state}
-        archived={archived}
         archivedChats={archivedChats}
         pending={pending}
         run={action}
@@ -1789,31 +1519,9 @@ export function DesktopApp(): React.JSX.Element {
           }}
         />
       )}
-      {newOpen && (
-        <NewSessionDialog
-          workspace={workspace}
-          isChat={!workspace?.projectPath}
-          runningAgents={runningAgents}
-          picker={agentPicker()}
-          error={error}
-          pending={pending}
-          canOpen={
-            !pending &&
-            !detecting &&
-            !!workspace &&
-            !!state?.agents.find((agent) => agent.id === agentId)?.installed
-          }
-          onClose={() => setNewOpen(false)}
-          onSeparateWorkspace={() => {
-            setNewOpen(false);
-            if (workspace?.projectPath) setWorkspaceDialog(workspace.projectPath);
-          }}
-          onOpen={() => void create()}
-        />
-      )}
       {rename && (
         <RenameDialog
-          noun={rename.terminal ? "terminal" : rename.workspace ? "chat" : "session"}
+          noun={rename.terminal ? "terminal" : "chat"}
           value={rename.title}
           pending={pending}
           onChange={(title) => setRename({ ...rename, title })}
@@ -1824,9 +1532,7 @@ export function DesktopApp(): React.JSX.Element {
                 await window.kairo.renameTerminal(rename.id, rename.title);
                 return undefined;
               }
-              return rename.workspace
-                ? window.kairo.renameWorkspace(rename.id, rename.title)
-                : window.kairo.renameSession(rename.id, rename.title);
+              return window.kairo.renameWorkspace(rename.id, rename.title);
             }).then(() => setRename(undefined))
           }
         />
@@ -1853,7 +1559,7 @@ export function DesktopApp(): React.JSX.Element {
         <AgentTerminals
           terminals={state?.terminals ?? []}
           placements={placements}
-          focusedId={panelVisible && panelShell ? panelShell.id : activeTerminalId}
+          focusedId={panelVisible && panelShell ? panelShell.id : undefined}
           onError={onError}
         />
       </Suspense>

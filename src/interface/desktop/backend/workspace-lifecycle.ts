@@ -22,7 +22,6 @@ export class WorkspaceLifecycle {
     private store: SqliteTerminalSessionStore,
     private git: GitWorkspaces,
     private changed: () => void,
-    private launch: (workspaceId: string, agentId: string) => Promise<void>,
   ) {}
   async reconcile(): Promise<void> {
     for (const operation of this.store.operations().filter(active)) {
@@ -136,9 +135,7 @@ export class WorkspaceLifecycle {
         projectPath: project.repositoryPath,
         name: input.name.trim(),
       });
-      this.store.setActiveSession(undefined);
       this.store.setActiveWorkspace(chat.id);
-      if (input.agentId) await this.launch(chat.id, input.agentId);
       return;
     }
     await this.prepare({
@@ -146,7 +143,6 @@ export class WorkspaceLifecycle {
       name: input.name,
       branch: input.selection.branch || undefined,
       baseRef: input.selection.baseRef,
-      agentId: input.agentId,
     });
   }
   /**
@@ -178,7 +174,6 @@ export class WorkspaceLifecycle {
     name: string;
     branch?: string;
     baseRef?: string;
-    agentId?: string;
     parentChatId?: string;
   }): Promise<WorkspaceOperation> {
     const preferences = this.store.preferences(input.project);
@@ -192,7 +187,6 @@ export class WorkspaceLifecycle {
       branch: plan.branch,
       baseCommit: plan.baseCommit,
       name: input.name.trim(),
-      agentId: input.agentId,
       parentChatId: input.parentChatId,
       preferences,
       copiedPaths: [],
@@ -290,13 +284,6 @@ export class WorkspaceLifecycle {
         controller.signal.throwIfAborted();
         op.phase = "ready";
         this.save(op);
-        if (op.agentId && !this.closed) {
-          try {
-            await this.launch(workspace.id, op.agentId);
-          } catch (error) {
-            op.error = `Worktree ready; agent launch failed: ${error instanceof Error ? error.message : String(error)}`;
-          }
-        }
       } catch (error) {
         // Git may finish just before cancellation; retain and catalog any surviving checkout.
         await this.adopt(op).catch(() => {});

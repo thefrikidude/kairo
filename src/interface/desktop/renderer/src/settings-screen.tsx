@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Keyboard, MessageSquare, PanelsTopLeft, Search, SlidersHorizontal, X } from "lucide-react";
+import { Keyboard, MessageSquare, Search, SlidersHorizontal, X } from "lucide-react";
 import type { DesktopBootstrap, TaskWorkspace } from "../../shared/api.js";
 import { Button } from "./components/ui/button.js";
 import { Dialog, DialogContent } from "./components/ui/dialog.js";
@@ -18,12 +18,6 @@ const settingsTabs = [
     keywords: "appearance theme dark light orchestration agents delegate tasks subagents",
   },
   { id: "chats", label: "Archived chats", icon: MessageSquare, keywords: "restore recover delete" },
-  {
-    id: "tabs",
-    label: "Closed agent tabs",
-    icon: PanelsTopLeft,
-    keywords: "restore agent session",
-  },
   { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard, keywords: "keys hotkeys" },
 ] as const;
 const shortcuts: [string, string][] = [
@@ -76,7 +70,6 @@ export function SettingsDialog({
   theme,
   onTheme,
   state,
-  archived,
   archivedChats,
   pending,
   run,
@@ -91,7 +84,6 @@ export function SettingsDialog({
   theme: ThemeChoice;
   onTheme(value: ThemeChoice): void;
   state?: DesktopBootstrap;
-  archived: DesktopBootstrap["archivedSessions"];
   archivedChats: TaskWorkspace[];
   pending: boolean;
   run(operation: () => Promise<DesktopBootstrap | undefined>): Promise<void>;
@@ -262,51 +254,6 @@ export function SettingsDialog({
                       size="sm"
                       disabled={pending}
                       onClick={() => deleteWorkspace(item)}
-                    >
-                      Delete
-                    </Button>
-                  </SettingRow>
-                ))}
-              </>
-            )}
-            {current.id === "tabs" && (
-              <>
-                {!archived.length && <Empty>No closed agent tabs</Empty>}
-                {archived.map((session) => (
-                  <SettingRow
-                    key={session.id}
-                    title={session.title}
-                    description={
-                      <code className="break-all text-xs">
-                        {
-                          state?.workspaces.find((item) => item.id === session.workspaceId)
-                            ?.directory
-                        }
-                      </code>
-                    }
-                  >
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        pending ||
-                        !!state?.workspaces.find((item) => item.id === session.workspaceId)
-                          ?.removedAt
-                      }
-                      onClick={() => void run(() => window.kairo.restoreSession(session.id))}
-                    >
-                      Restore
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      onClick={() =>
-                        confirm({
-                          title: "Delete closed tab?",
-                          description: `Delete “${session.title}” from Kairo. Its chat and the agent’s own history are kept.`,
-                          action: () => window.kairo.deleteSession(session.id).then(apply),
-                        })
-                      }
                     >
                       Delete
                     </Button>
