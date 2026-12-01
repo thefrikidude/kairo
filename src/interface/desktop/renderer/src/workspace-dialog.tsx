@@ -59,8 +59,6 @@ export function WorkspaceDialog({
   const [prefs, setPrefs] = useState<ProjectPreferences>();
   const [trees, setTrees] = useState<GitWorktree[]>([]);
   const [existing, setExisting] = useState("");
-  // Kairo chat is the default; a terminal agent is chosen on purpose, never carried over.
-  const [agent, setAgent] = useState("");
   const [copyEnv, setCopyEnv] = useState(true);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -135,10 +133,8 @@ export function WorkspaceDialog({
           project,
           name: name.trim() || "New chat",
           selection,
-          agentId: agent || undefined,
         }),
       );
-      if (agent) localStorage.setItem("kairo-last-agent", agent);
       close();
     } catch (error) {
       setError(errorText(error));
@@ -278,26 +274,6 @@ export function WorkspaceDialog({
                     <option value="existing">Existing worktree</option>
                   </>
                 )}
-              </NativeSelect>
-            </label>
-          )}
-          {!noProject && (
-            <label className={field}>
-              Agent
-              <NativeSelect
-                aria-label="Chat agent"
-                className="h-10"
-                value={agent}
-                onChange={(e) => setAgent(e.target.value)}
-              >
-                <option value="">Kairo chat (choose the agent in the chat)</option>
-                {state.agents
-                  .filter((a) => a.installed)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
               </NativeSelect>
             </label>
           )}

@@ -304,7 +304,6 @@ function registerIpc(): void {
   });
   handle("desktop:bootstrap", "bootstrap");
   handle("settings:orchestrator", "settings:orchestrator");
-  handle("sessions:archived", "sessions:archived");
   handle("workspace:operation", "workspace:operation");
   handle("terminal:list", "terminal:list");
   handle("terminal:create", "terminal:create");
@@ -339,16 +338,6 @@ function registerIpc(): void {
     const result = await dialog.showOpenDialog(mainWindow!, { properties: ["openDirectory"] });
     return result.canceled ? undefined : result.filePaths[0];
   });
-  handle("session:open", "session:open");
-  handle("session:new", "session:new");
-  handle("session:start", "session:start");
-  handle("session:stop", "session:stop");
-  handle("session:native", "session:native");
-  handle("session:rename", "session:rename");
-  handle("session:archive", "session:archive");
-  handle("session:restore", "session:restore");
-  handle("session:delete", "session:delete");
-  handle("sessions:delete-archived", "sessions:delete-archived");
   handle("worktrees:list", "worktrees:list");
   handle("worktrees:remove", "worktrees:remove");
   handle("project:remove", "project:remove");
@@ -380,12 +369,6 @@ function registerIpc(): void {
   handle("workspace:commit", "workspace:commit");
   handle("workspace:push", "workspace:push");
   handle("workspace:create-pr", "workspace:create-pr");
-  ipcMain.handle("agents:homepage", async (event, agentId: unknown) => {
-    assertTrusted(event);
-    const url = new URL(await request<string>("agents:homepage", [agentId]));
-    if (url.protocol !== "https:") throw new Error("Invalid agent installation link.");
-    await shell.openExternal(url.href);
-  });
   ipcMain.handle("workspace:open-cursor", async (event, sessionId: unknown, filePath: unknown) => {
     assertTrusted(event);
     if (process.platform !== "darwin")

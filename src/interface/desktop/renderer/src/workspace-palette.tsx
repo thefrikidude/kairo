@@ -73,16 +73,8 @@ export function WorkspacePalette({
                 detail: w.branch ?? w.directory,
                 open: () => select(w.id),
               },
-              ...state.sessions
-                .filter((s) => s.workspaceId === w.id)
-                .map((s) => ({
-                  id: s.id,
-                  label: s.title,
-                  detail: details,
-                  open: () => select(w.id, `session:${s.id}`),
-                })),
               ...state.terminals
-                .filter((t) => t.workspaceId === w.id && !t.sessionId)
+                .filter((t) => t.workspaceId === w.id)
                 .map((t, index) => ({
                   id: t.id,
                   label: `Terminal ${index + 1}`,

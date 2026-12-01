@@ -78,27 +78,20 @@ async function run() {
   await waitFor("!!document.querySelector('.sidebar .session-row') && !!window.kairo");
   const startupMs = performance.now() - started;
   await sleep(1_000);
-  const sessions = await evaluate("window.kairo.bootstrap().then(value => value.sessions)");
+  const workspaces = await evaluate("window.kairo.bootstrap().then(value => value.workspaces)");
   const stages = [await memoryStage(process.env.KAIRO_BENCH_EMPTY ? "idle" : "one")];
   const switchMs = [];
-  for (const session of process.env.KAIRO_BENCH_EMPTY ? [] : sessions.slice(1, 11)) {
+  for (const workspace of process.env.KAIRO_BENCH_EMPTY ? [] : workspaces.slice(1, 11)) {
     switchMs.push(
       await evaluate(`new Promise((done, fail) => {
       const started = performance.now();
-      const sidebar = document.querySelector('[data-session-id="${session.id}"] .session');
-      const workspace = document.querySelector('[data-workspace-id="${session.workspaceId}"] .session');
-      const target = sidebar || workspace;
+      const target = document.querySelector('[data-workspace-id="${workspace.id}"] .session');
       if (!target) return fail(new Error('Missing navigation row'));
       let clicked = false;
       const frame = () => {
-        if (performance.now() - started > 15000) return fail(new Error('Session switch exceeded fifteen seconds'));
+        if (performance.now() - started > 15000) return fail(new Error('Chat switch exceeded fifteen seconds'));
         if (!clicked && !target.disabled) {target.click(); clicked = true;}
-        if (workspace && !sidebar && clicked) {
-          const tab = document.querySelector('.terminal-tabs [data-session-id="${session.id}"]');
-          if (tab?.textContent.includes('stopped') && !tab.disabled) tab.click();
-        }
-        const active = Array.from(document.querySelectorAll('[role=tab]')).find(tab => tab.getAttribute('aria-selected') === 'true');
-        const selected = sidebar ? document.querySelector('.session-row.selected')?.dataset.sessionId === ${JSON.stringify(session.id)} : active?.dataset.sessionId === ${JSON.stringify(session.id)} && !active.textContent.includes('stopped');
+        const selected = document.querySelector('.session-row.selected')?.dataset.workspaceId === ${JSON.stringify(workspace.id)};
         if (clicked && selected) return requestAnimationFrame(() => done(performance.now()-started));
         requestAnimationFrame(frame);
       }; requestAnimationFrame(frame);

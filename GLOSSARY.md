@@ -4,7 +4,7 @@ Shared terms used across Kairo code, design docs, and UI.
 
 ## Chat
 
-A conversation with an agent, and the terminals opened beside it. It belongs to a **project** or to
+A conversation with an agent over ACP, and any plain shells opened beside it. It belongs to a **project** or to
 none ("No project"), and runs in the project's folder or in its own Git worktree; a chat with no
 project gets a private folder. Several chats can share a folder: they see the same files but not
 each other's conversation. A task delegated by a chat is a child chat, listed under its parent.

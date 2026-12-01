@@ -1,9 +1,4 @@
-import type {
-  TerminalAgentInfo,
-  TerminalSession,
-  NativeAgentSession,
-  SessionStartMode,
-} from "../../../domain/terminal-agent.js";
+import type { TerminalAgentInfo } from "../../../domain/terminal-agent.js";
 import type {
   ChatLineageItem,
   GitCommitResult,
@@ -50,9 +45,6 @@ export type { AgentState, AgentStatus } from "../../../domain/chat.js";
 export type { ChatTask } from "../../../domain/delegation.js";
 export type {
   TerminalAgentInfo,
-  TerminalSession,
-  NativeAgentSession,
-  SessionStartMode,
   TaskWorkspace,
   GitWorktree,
   WorkspaceSelection,
@@ -80,8 +72,6 @@ export type {
 export type TerminalDesktopBootstrap = {
   operations: WorkspaceOperationSummary[];
   agents: TerminalAgentInfo[];
-  sessions: TerminalSession[];
-  archivedSessions: TerminalSession[];
   /** Every chat, including archived and removed ones; the field keeps its older name. */
   workspaces: TaskWorkspace[];
   /** The projects the user added, oldest first. A chat's `projectPath` is one of these. */
@@ -89,17 +79,14 @@ export type TerminalDesktopBootstrap = {
   /** Where chats with no project get their private folders. */
   chatsRoot: string;
   terminals: WorkspaceTerminal[];
-  activeSessionId?: string;
   activeWorkspaceId?: string;
-  sessionErrors: Record<string, string>;
-  sessionNotices: Record<string, string>;
   /** Whether chat agents are given Kairo's orchestration tools to delegate child tasks. */
   orchestratorEnabled: boolean;
 };
 export interface TerminalDesktopApi {
   setOrchestratorEnabled(enabled: boolean): Promise<TerminalDesktopBootstrap>;
   removeProject(path: string): Promise<TerminalDesktopBootstrap>;
-  createChat(agentId?: string): Promise<TerminalDesktopBootstrap>;
+  createChat(): Promise<TerminalDesktopBootstrap>;
   deleteWorkspace(id: string): Promise<TerminalDesktopBootstrap>;
   createWorkspace(input: WorkspaceCreation): Promise<TerminalDesktopBootstrap>;
   projectPreferences(project: string, input?: ProjectPreferences): Promise<ProjectPreferences>;
@@ -113,27 +100,11 @@ export interface TerminalDesktopApi {
   cancelPreparation(id: string): Promise<TerminalDesktopBootstrap>;
   retryPreparation(id: string): Promise<TerminalDesktopBootstrap>;
   bootstrap(navigationOnly?: boolean): Promise<TerminalDesktopBootstrap>;
-  archivedSessions(): Promise<TerminalSession[]>;
   preparation(id: string): Promise<WorkspaceOperation>;
   openWorkspace(): Promise<TerminalDesktopBootstrap | undefined>;
   pickWorkspace(): Promise<string | undefined>;
   selectWorkspace(id: string): Promise<TerminalDesktopBootstrap>;
-  openSession(id: string): Promise<TerminalDesktopBootstrap>;
-  /** Opens an agent terminal as a new tab of this chat. */
-  newSession(agentId: string, chatId: string): Promise<TerminalDesktopBootstrap>;
-  startSession(id: string, mode?: SessionStartMode): Promise<TerminalDesktopBootstrap>;
-  stopSession(id: string): Promise<TerminalDesktopBootstrap>;
-  setNativeSession(
-    id: string,
-    nativeSession: NativeAgentSession,
-  ): Promise<TerminalDesktopBootstrap>;
-  renameSession(id: string, title: string): Promise<TerminalDesktopBootstrap>;
-  archiveSession(id: string): Promise<TerminalDesktopBootstrap>;
-  restoreSession(id: string): Promise<TerminalDesktopBootstrap>;
-  deleteSession(id: string): Promise<TerminalDesktopBootstrap>;
-  deleteArchivedSessions(): Promise<TerminalDesktopBootstrap>;
   refreshAgents(): Promise<TerminalAgentInfo[]>;
-  openAgentHomepage(agentId: string): Promise<void>;
   listWorktrees(project: string): Promise<GitWorktree[]>;
   removeWorktree(id: string): Promise<TerminalDesktopBootstrap>;
   listTerminals(workspaceId?: string): Promise<WorkspaceTerminal[]>;

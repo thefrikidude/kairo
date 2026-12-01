@@ -149,16 +149,16 @@ async function launch() {
   };
   if (!flags.empty) {
     const shared = await addChat(project);
-    const ticker = database.create(shared.id, "codex", "Ticker agent");
-    const quiet = database.create(shared.id, "claude", "Quiet agent");
     const folder = await addChat(plain);
-    const plainAgent = database.create(folder.id, "codex", "Plain agent");
-    database.setActiveSession(ticker.id);
-    seeded.sessions = { ticker: ticker.id, quiet: quiet.id, plain: plainAgent.id };
+    database.setActiveWorkspace?.(shared.id);
     seeded.workspaces = { shared: shared.id, plain: folder.id };
-    if (seedRepo !== repo) {
-      // An older database also gets what a migration must carry over: a chat with history and a
-      // native resume id, a worktree, and a delegated task under it.
+    if (seedRepo !== repo && database.create) {
+      // An older database also gets what a migration must carry over: agent sessions, a chat with
+      // history, a worktree, and a delegated task under it.
+      const ticker = database.create(shared.id, "codex", "Ticker agent");
+      const quiet = database.create(shared.id, "claude", "Quiet agent");
+      const plainAgent = database.create(folder.id, "codex", "Plain agent");
+      database.setActiveSession(ticker.id);
       const chatFolder = join(state, "chats", "seeded");
       await mkdir(chatFolder, { recursive: true });
       const chat = database.registerWorkspace({
@@ -185,7 +185,12 @@ async function launch() {
       });
       database.updateWorkspace(child.id, { name: "Seeded task" });
       database.appendChat(child.id, [{ kind: "user", text: "Seeded task text" }], "claude");
-      seeded.sessions.worktree = treeAgent.id;
+      seeded.sessions = {
+        ticker: ticker.id,
+        quiet: quiet.id,
+        plain: plainAgent.id,
+        worktree: treeAgent.id,
+      };
       Object.assign(seeded.workspaces, { chat: chat.id, worktree: tree.id, child: child.id });
     }
   }
@@ -254,7 +259,7 @@ async function launch() {
   });
   await writeFile(currentFile, runId);
 
-  // Ready means usable: the active agent's terminal is mounted and accepting input.
+  // Ready means usable: the sidebar and active chat are mounted.
   const waitUntil = async (code) => {
     const readyBy = Date.now() + 60_000;
     for (;;) {
@@ -265,19 +270,18 @@ async function launch() {
   };
   if (flags.empty) await waitUntil("!!document.querySelector('.sidebar')");
   else {
-    // Kairo opens on a chat; move to the seeded project like a user would.
-    await waitUntil("!!document.querySelector('.sidebar .session-row.selected')");
+    await waitUntil("!!document.querySelector('.sidebar .session-row')");
     await call(instance, {
       cmd: "eval",
       code: `window.kairo.selectWorkspace(${JSON.stringify(instance.workspaces.shared)}).then(() => true)`,
     });
-    await waitUntil("!!document.querySelector('.terminal-slot .xterm-helper-textarea')");
+    await waitUntil("!!document.querySelector('.sidebar .session-row.selected')");
   }
   show({
     runId,
     artifacts,
     project,
-    sessions: instance.sessions,
+    workspaces: instance.workspaces,
     note: "Run `node scripts/verify/control.mjs doctor`, then drive a feature from the feature map.",
   });
 }
@@ -403,10 +407,7 @@ if (!command || command === "help") {
   key <Key> [--window N]          send a key press (for example Escape)
   screenshot <name> [--window N]  save that window only to the artifacts folder
   note <name> '<text>'            save a text note to the artifacts folder
-  start-session <alias>           start an agent (ticker, quiet, plain)
   select-workspace <shared|plain> switch workspace
-  wait-agent <alias> [--state idle|working]  wait until the fixture agent is ready and in that state
-  agent-write <alias> <file> <text>  make a fixture agent write a file
   fs-write <path> <text> | fs-rm <path>  change the project's files from outside Kairo
   errors [--clear]                print renderer console errors
   quit                            quit the app like Cmd+Q; a --daemon run's backend may stay
@@ -422,8 +423,6 @@ if (command === "launch") {
   const instance = await loadInstance(flags);
   const run = (body) => call(instance, { window: windowIndex, ...body });
   const evalIn = (code) => run({ cmd: "eval", code });
-  const sessionId = (alias) =>
-    instance.sessions[alias] ?? fail(`Unknown agent alias ${alias}. Use ticker, quiet or plain.`);
   const inside = (path) => {
     const file = resolve(instance.project, path);
     return file.startsWith(instance.project + sep)
@@ -552,49 +551,12 @@ if (command === "launch") {
       );
       console.log("saved");
       break;
-    case "start-session":
-      await evalIn(`window.kairo.startSession(${q(sessionId(args[0]))}).then(() => true)`);
-      console.log("started");
-      break;
     case "select-workspace":
       await evalIn(
         `window.kairo.selectWorkspace(${q(instance.workspaces[args[0]] ?? fail("Use shared or plain."))}).then(() => true)`,
       );
       console.log("selected");
       break;
-    case "wait-agent": {
-      // Ready means the fixture printed its banner; state is working (ticker) or idle (quiet).
-      const id = sessionId(args[0]);
-      const wanted = typeof flags.state === "string" ? flags.state : "idle";
-      const deadline = Date.now() + Number(flags.timeout ?? 20_000);
-      for (;;) {
-        const seen = await evalIn(`(async () => {
-          const state = await window.kairo.bootstrap();
-          const terminal = state.terminals.find((item) => item.sessionId === ${q(id)} && item.state === "running");
-          if (!terminal) return "not running";
-          const snapshot = await window.kairo.attachTerminal(terminal.id);
-          return snapshot.buffer.includes("E2E_READY") ? terminal.activity : "starting";
-        })()`).catch((error) => error.message);
-        if (seen === wanted) break;
-        if (Date.now() > deadline) fail(`${args[0]} is "${seen}", wanted "${wanted}".`);
-        await sleep(150);
-      }
-      console.log("ok");
-      break;
-    }
-    case "agent-write": {
-      const id = sessionId(args[0]);
-      const line = q(`${JSON.stringify({ file: args[1], content: args.slice(2).join(" ") })}\r`);
-      await evalIn(`(async () => {
-        const state = await window.kairo.bootstrap();
-        const terminal = state.terminals.find((item) => item.sessionId === ${q(id)});
-        if (!terminal) throw new Error("That agent is not running. Start it with start-session.");
-        await window.kairo.writeTerminal(terminal.id, ${line});
-        return true;
-      })()`);
-      console.log("sent");
-      break;
-    }
     case "fs-write":
       await writeFile(inside(args[0]), `${args.slice(1).join(" ")}\n`);
       console.log("written");

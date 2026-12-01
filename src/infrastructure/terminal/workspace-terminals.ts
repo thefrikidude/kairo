@@ -1,4 +1,3 @@
-import type { TerminalLaunch } from "../../domain/terminal-agent.js";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
@@ -73,20 +72,8 @@ export function asksForInput(buffer: string): boolean {
   return waitingPrompt.test(lines.slice(-4).join("\n"));
 }
 
-/** Quote literal argv for an interactive Unix shell, never interpret agent arguments as code. */
-function startupCommand(launch: TerminalLaunch): string {
-  const words = [launch.executable, ...launch.args];
-  if (words.some((word) => /[\x00-\x1f\x7f]/.test(word)))
-    throw new Error("Agent commands cannot contain terminal control characters.");
-  const command = words.map((word) => `'${word.replaceAll("'", "'\\''")}'`).join(" ");
-  // Stay below the terminal's canonical input-line limit, measured in bytes.
-  if (Buffer.byteLength(command) > 4_000) throw new Error("Agent startup command is too long.");
-  return command;
-}
-
 /**
- * The command line of the terminal's foreground job, or undefined while its shell is idle. Asks `ps`
- * for the shell's terminal foreground process group, since agents run as jobs of the shell.
+ * The command line of the terminal's foreground job, or undefined while its shell is idle.
  */
 async function foregroundCommand(shellPid: number): Promise<string | undefined> {
   if (process.platform === "win32") return undefined;
@@ -155,10 +142,7 @@ export class WorkspaceTerminals {
       [...this.records.values()]
         .filter(
           (record) =>
-            record.info.workspaceId === workspaceId &&
-            !record.info.sessionId &&
-            !record.info.named &&
-            record.info.number,
+            record.info.workspaceId === workspaceId && !record.info.named && record.info.number,
         )
         .map((record) => record.info.number),
     );
@@ -204,7 +188,7 @@ export class WorkspaceTerminals {
   async create(workspaceId: string, directory: string, reuse = false): Promise<WorkspaceTerminal> {
     if (this.closed) throw new Error("Kairo is shutting down.");
     if (reuse) {
-      const existing = this.list(workspaceId).find((terminal) => !terminal.sessionId);
+      const existing = this.list(workspaceId)[0];
       if (existing) return existing;
       const pending = this.creating.get(workspaceId);
       if (pending) return pending;
@@ -219,36 +203,7 @@ export class WorkspaceTerminals {
       if (this.creating.get(workspaceId) === pending) this.creating.delete(workspaceId);
     }
   }
-  /** A session owns a normal shell; its agent runs as a foreground shell job. */
-  async createAgent(
-    workspaceId: string,
-    directory: string,
-    launch: TerminalLaunch,
-  ): Promise<WorkspaceTerminal> {
-    if (this.closed) throw new Error("Kairo is shutting down.");
-    if (!launch.sessionId) throw new Error("Agent terminals require a session identity.");
-    const existing = this.list(workspaceId).find(
-      (terminal) => terminal.sessionId === launch.sessionId,
-    );
-    if (existing) return existing;
-    const key = `agent:${launch.sessionId}`;
-    const creating = this.creating.get(key);
-    if (creating) return creating;
-    const pending = this.spawn(workspaceId, directory, launch);
-    this.creating.set(key, pending);
-    this.pendingCreates.add(pending);
-    try {
-      return await pending;
-    } finally {
-      this.pendingCreates.delete(pending);
-      if (this.creating.get(key) === pending) this.creating.delete(key);
-    }
-  }
-  private async spawn(
-    workspaceId: string,
-    requested: string,
-    launch?: TerminalLaunch,
-  ): Promise<WorkspaceTerminal> {
+  private async spawn(workspaceId: string, requested: string): Promise<WorkspaceTerminal> {
     const directory = await realpath(requested);
     if (!(await stat(directory)).isDirectory())
       throw new Error("This workspace folder is unavailable.");
@@ -257,9 +212,6 @@ export class WorkspaceTerminals {
     if (this.records.size >= 20)
       throw new Error("Close an unused terminal before opening another (20 terminal limit).");
     const shell = this.options.shell ?? defaultTerminalShell();
-    if (launch && process.platform === "win32")
-      throw new Error("Agent shell sessions currently require macOS or Linux.");
-    const command = launch ? startupCommand(launch) : undefined;
     const pty = native.spawn(
       shell,
       this.options.args ?? (process.platform === "win32" ? [] : ["-l", "-i"]),
@@ -268,7 +220,7 @@ export class WorkspaceTerminals {
         cwd: directory,
         cols: 80,
         rows: 24,
-        env: terminalEnvironment({ ...process.env, ...this.options.env, ...launch?.env }),
+        env: terminalEnvironment({ ...process.env, ...this.options.env }),
       },
     );
     let resolveExit!: () => void;
@@ -277,9 +229,8 @@ export class WorkspaceTerminals {
         id: randomUUID(),
         workspaceId,
         directory,
-        title: launch?.title ?? basename(shell),
-        number: launch?.sessionId ? undefined : this.nextShellNumber(workspaceId),
-        sessionId: launch?.sessionId,
+        title: basename(shell),
+        number: this.nextShellNumber(workspaceId),
         pid: pty.pid,
         state: "running",
         activity: "idle",
@@ -327,17 +278,13 @@ export class WorkspaceTerminals {
         this.emit("terminal:state", { ...record.info });
       }),
     );
-    // Queue ordinary terminal input, just as a user types a command. The shell
-    // retains job control, its environment and cwd after the foreground CLI exits. A plain shell
-    // gets no startup text at all, so it shows the user's own prompt and nothing else.
-    if (command) pty.write(`${command}\r`);
     this.emit("terminal:state", { ...record.info });
     return { ...record.info };
   }
   private noteOutput(record: Record): void {
     const now = Date.now();
     if (now - record.lastInputAt < echoWindowMs) return;
-    if (!record.info.sessionId && now - record.startedAt < shellStartupMs) return;
+    if (now - record.startedAt < shellStartupMs) return;
     this.setActivity(record, "working");
     this.settleWhenQuiet(record);
   }
